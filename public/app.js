@@ -95,20 +95,24 @@ function enter() {
   // فتح رابط QR: ?coupon=CODE يعرض صفحة الاستبدال بعد الدخول
   const code = new URLSearchParams(location.search).get("coupon");
   if (code) setTimeout(() => showCouponLanding(code), 100);
+  // فتح رابط QR الكارت: ?card=GAD-C-XXXX يعرض شاشة التحقق من الكارت بعد الدخول
+  const cardCode = new URLSearchParams(location.search).get("card");
+  if (cardCode) setTimeout(() => showCardScan(cardCode), 150);
 }
 function buildTabs() {
   const all = {
     home: ["🏠", "الرئيسية"], coupons: ["🎟️", "الكوبونات"], requests: ["📩", "طلبات الكوبونات"], calc: ["🧮", "حساب السباك"],
+    cards: ["💳", "كروت السباكين"],
     offers: ["⭐", "عروضي ونقاطي"], gifts: ["🎁", "كتالوج الهدايا"], prices: ["🏷️", "الأسعار"], route: ["🗺️", "خط السير"],
     invoices: ["🧾", "الفواتير"], merchants: ["🏪", "التجار"], users: ["👥", "المستخدمون"],
     reports: ["📊", "التقارير"], warranty: ["🛡️", "الضمان"], inspect: ["🏠", "معاينة الشقة"], account: ["👤", "حسابي"],
   };
   const byRole = {
-    admin: ["home", "coupons", "requests", "gifts", "calc", "prices", "route", "invoices", "merchants", "reports", "warranty", "inspect", "users", "account"],
+    admin: ["home", "coupons", "requests", "cards", "gifts", "calc", "prices", "route", "invoices", "merchants", "reports", "warranty", "inspect", "users", "account"],
     distributor: ["home", "coupons", "prices", "warranty", "account"],
-    merchant: ["home", "coupons", "prices", "invoices", "warranty", "account"],
-    technician: ["home", "coupons", "offers", "gifts", "prices", "warranty", "inspect", "account"],
-    salesrep: ["home", "calc", "requests", "gifts", "prices", "route", "invoices", "merchants", "warranty", "inspect", "account"],
+    merchant: ["home", "coupons", "cards", "prices", "invoices", "warranty", "account"],
+    technician: ["home", "coupons", "cards", "offers", "gifts", "prices", "warranty", "inspect", "account"],
+    salesrep: ["home", "calc", "requests", "cards", "gifts", "prices", "route", "invoices", "merchants", "warranty", "inspect", "account"],
   };
   const tabs = byRole[ME.role] || ["home", "account"];
   $("#tabs").innerHTML = tabs.map(t => `<button data-tab="${t}" onclick="showTab('${t}')"><span class="ic">${all[t][0]}</span>${all[t][1]}</button>`).join("");
@@ -121,6 +125,7 @@ async function showTab(t) {
   try {
     if (t === "home") m.innerHTML = await vHome();
     else if (t === "coupons") m.innerHTML = await vCoupons();
+    else if (t === "cards") m.innerHTML = await vCards();
     else if (t === "requests") m.innerHTML = await vRequests();
     else if (t === "calc") m.innerHTML = await vCalc();
     else if (t === "offers") m.innerHTML = await vOffers();
@@ -222,7 +227,7 @@ async function vCoupons() {
     const bonus = x.bonus || { valuePct: 0, days: 0 };
     const converted = Math.round(remaining * (1 + (bonus.valuePct || 0) / 100) * 100) / 100;
     const canRedeem = x.status !== "redeemed" && (isOwner || ME.role === "admin");
-    return `<div class="coupon"><code>${esc(x.code)}</code> — <b>${fmt(x.value)} ج</b> ${x.product ? "— " + esc(x.product) : ""}
+    return `<div class="coupon"><code>${esc(x.code)}</code> — <b>${fmt(x.value)} ج</b> ${tierBadgeHTML(x.tier)} ${sectionLabelHTML(x.section)} ${x.product ? "— " + esc(x.product) : ""}
     <span class="badge ${x.status === "redeemed" ? "grey" : x.status === "partial" ? "amber" : "green"}">${COUPON_STATUS_AR[x.status] || x.status}</span>
     ${x.status === "partial" ? `<br>المتبقي: <b>${fmt(remaining)} ج</b> من ${fmt(x.value)} ج${bonus.valuePct > 0 ? ` — بعد زيادة التأخير (+${bonus.valuePct}%): <b>${fmt(converted)} ج</b>` : ""}` : ""}
     ${x.status === "redeemed" && x.redeemed_value ? `<br>تم صرف: <b>${fmt(x.redeemed_value)} ج</b>` : ""}
@@ -317,25 +322,193 @@ async function deleteCoupon(id, code) {
   catch (e) { alert(e.message); }
 }
 
+// ---------------- كروت السباكين البلاستيكية ----------------
+// فئات الكوبونات الثابتة (روني 2026-11-29): 200/300/500 ج — لون مميز لكل فئة، ولون القسم يحدد النسخة المطبوعة
+const TIER_META = { 200: { label: "فئة 200 جنيه", color: "#B87333", colorName: "برونزي" }, 300: { label: "فئة 300 جنيه", color: "#7A8A99", colorName: "فضي" }, 500: { label: "فئة 500 جنيه", color: "#D4A017", colorName: "ذهبي" } };
+const SECTION_META = { ppr: { label: "🟢 بولي PPR", color: "#1E7A34" }, white: { label: "⚪ أبيض / صرف UPVC", color: "#1F4E79" } };
+function tierBadgeHTML(tier) {
+  if (!tier || !TIER_META[tier]) return "";
+  const m = TIER_META[tier];
+  return `<span class="badge" style="background:${m.color};color:#fff" title="${m.label} — لون الفئة: ${m.colorName}">${m.label}</span>`;
+}
+function sectionLabelHTML(section) {
+  if (!section || !SECTION_META[section]) return "";
+  return `<span class="badge" style="background:${SECTION_META[section].color};color:#fff">${SECTION_META[section].label}</span>`;
+}
+const CARD_STATUS_AR = { locked: "🔒 مقفول", unlocked: "🔓 مفتوح (فيه رصيد)", frozen: "🧊 مجمد" };
+function redemptionTableHTML(rows) {
+  if (!rows || !rows.length) return `<p class="muted">لا توجد عمليات صرف بعد</p>`;
+  return `<table><tr><th>التاريخ</th><th>الكود</th><th>السباك</th><th>أكد الصرف</th><th>الفرع</th><th>المبلغ</th><th>المدفوع</th><th>النقاط</th></tr>${rows.map(x => `<tr><td class="muted">${esc((x.created_at || "").slice(0, 16))}</td><td><code>${esc(x.coupon_code || "")}</code></td><td>${esc(x.plumber_name || "")}</td><td>${esc(x.confirmed_by_name || "")}</td><td>${esc(x.branch || "—")}</td><td>${fmt(x.amount)} ج</td><td><b>${fmt(x.payout)} ج</b></td><td>${fmt(x.points)} نقطة</td></tr>`).join("")}</table>`;
+}
+function cardRowHTML(x) {
+  const a = x.activeCoupon;
+  return `<div class="coupon"><code>${esc(x.card_id)}</code> — <b>${esc(x.plumber?.name || "")}</b> (${esc(x.plumber?.phone || "بدون تليفون")})
+    <span class="badge ${x.status === "unlocked" ? "green" : x.status === "frozen" ? "grey" : "amber"}">${CARD_STATUS_AR[x.status] || x.status}</span>
+    ${a ? `<br>الرصيد: <b>${fmt(a.remaining)} ج</b> من ${fmt(a.value)} ج ${tierBadgeHTML(a.tier)} ${sectionLabelHTML(a.section)} — كوبون: <code>${esc(a.code)}</code>${a.bonus?.valuePct ? ` — زيادة التأخير: +${a.bonus.valuePct}%` : ""}` : `<br><span class="muted">مفيش رصيد حالي</span>`}
+    <div id="cardqr-${x.id}" class="mt"></div>
+    <div class="row mt">
+      <button class="btn small" onclick="showCardQr(${x.id})">🔳 QR</button>
+      <button class="btn small" onclick="showCardScan('${esc(x.card_id)}')">🔍 تحقق</button>
+      <button class="btn small" onclick="showCardHistory(${x.id}, 'cardHistoryBox-${x.id}')">🧾 سجل الصرف</button>
+      ${ME.role === "admin" ? (x.status === "frozen"
+        ? `<button class="btn small green" onclick="unfreezeCard(${x.id})">فك التجميد</button>`
+        : `<button class="btn small danger" onclick="freezeCard(${x.id})">🧊 تجميد</button>`) : ""}
+    </div><div id="cardHistoryBox-${x.id}" class="mt"></div></div>`;
+}
+async function vCards() {
+  let h = "";
+  // صندوق المسح — للمحاسب/التاجر والأدمن والمندوب (الفني يشوف كارته هو بس تحت)
+  if (ME.role !== "technician") {
+    h += `<div class="card"><h2>🔍 مسح كارت سباك (للتحقق والصرف)</h2>
+      <p class="muted">امسح QR الكارت أو اكتب رقم الكارت (مثال: GAD-C-AB12) — يظهر اسم السباك والرصيد، ولو الكارت مفتوح تقدر تأكد الصرف من هنا.</p>
+      <div class="row"><input id="scanCardCode" placeholder="رقم الكارت — GAD-C-...." style="text-transform:uppercase">
+      <button class="btn" onclick="showCardScan(document.getElementById('scanCardCode').value)">بحث عن الكارت</button></div>
+      <div id="scanResult" class="mt"></div></div>`;
+  }
+  if (ME.role === "admin") {
+    const [cards, users] = await Promise.all([api("GET", "/api/cards"), api("GET", "/api/users")]);
+    const techs = (users.users || []).filter(u => u.role === "technician");
+    h += `<div class="card"><h2>إصدار كارت جديد (الأدمن فقط)</h2><div class="row">
+      <select id="newCardTech" style="max-width:260px">${techs.map(u => `<option value="${u.id}">${esc(u.name)} (${esc(u.phone || "بدون تليفون")})</option>`).join("")}</select>
+      <button class="btn" onclick="createCard()">💳 إصدار كارت بلاستيك</button></div>
+      <p class="muted">الكارت يتصدر مرة واحدة لكل سباك، ويبقى مقفول لحين شحنه من أول شغل يعتمده الأدمن.</p></div>`;
+    h += `<div class="card"><h2>كروت السباكين</h2>${cards.cards.map(x => cardRowHTML(x)).join("") || `<p class="muted">لا توجد كروت بعد</p>`}</div>`;
+  } else if (ME.role === "technician") {
+    const r = await api("GET", "/api/cards/mine").catch(() => ({ card: null }));
+    h += r.card ? `<div class="card"><h2>💳 كارتي</h2>${cardRowHTML(r.card)}</div>`
+      : `<div class="card"><h2>💳 كارتي</h2><p class="muted">ليس لديك كارت بعد — الأدمن يصدر لك كارتًا عند اعتماد أول شغل.</p></div>`;
+    const hist = await api("GET", "/api/redemptions").catch(() => ({ redemptions: [] }));
+    h += `<div class="card"><h2>🧾 سجل صرفي</h2>${redemptionTableHTML(hist.redemptions)}</div>`;
+  } else if (ME.role === "salesrep") {
+    const cards = await api("GET", "/api/cards");
+    h += `<div class="card"><h2>كروت السباكين</h2>${cards.cards.map(x => cardRowHTML(x)).join("") || `<p class="muted">لا توجد كروت بعد</p>`}</div>`;
+  }
+  return h;
+}
+async function createCard() {
+  const techId = +($("#newCardTech") || {}).value || 0;
+  if (!techId) { alert("اختر الفني"); return; }
+  try {
+    const r = await api("POST", "/api/cards", { plumberId: techId });
+    alert(`تم إصدار الكارت ✅\nرقم الكارت: ${r.card.card_id}\nالحالة: مقفول — يتشحن تلقائيًا عند اعتماد شغل جديد`);
+    showTab("cards");
+  } catch (e) { alert(e.message); }
+}
+async function freezeCard(id) {
+  if (!confirm("تجميد الكارت؟ لن يمكن شحنه أو صرفه حتى إلغاء التجميد.")) return;
+  try { await api("POST", `/api/cards/${id}/freeze`); showTab("cards"); }
+  catch (e) { alert(e.message); }
+}
+async function unfreezeCard(id) {
+  try { await api("POST", `/api/cards/${id}/unfreeze`); showTab("cards"); }
+  catch (e) { alert(e.message); }
+}
+async function showCardQr(id) {
+  const box = $("#cardqr-" + id);
+  if (!box) return;
+  if (box.dataset.loaded) { box.innerHTML = ""; delete box.dataset.loaded; return; }
+  try {
+    const r = await api("GET", `/api/cards/${id}/qr`);
+    box.dataset.loaded = "1";
+    box.innerHTML = `<img src="${r.qr}" alt="QR" style="width:180px;height:180px;background:#fff;padding:6px;border:1px solid var(--line);border-radius:8px">
+    <div class="muted">امسح الكود لفتح صفحة التحقق من الكارت ${esc(r.code)}</div>
+    <div class="muted" style="word-break:break-all">${esc(r.url)}</div>`;
+  } catch (e) { alert(e.message); }
+}
+// شاشة التحقق من الكارت (للمحاسب عند الكاشير): تعرض السباك والرصيد،
+// ولو الكارت مفتوح تسمح بتأكيد الصرف — كل مسح يُسجَّل في السيستم.
+async function showCardScan(code) {
+  code = String(code || "").trim().toUpperCase();
+  if (!code) { alert("اكتب رقم الكارت"); return; }
+  const target = $("#scanResult") || $("#main");
+  target.innerHTML = `<div class="card center muted">جاري التحقق من الكارت...</div>`;
+  try {
+    const r = await api("GET", `/api/cards/by-code/${encodeURIComponent(code)}`);
+    const c = r.card, a = c.activeCoupon;
+    const canConfirm = c.status === "unlocked" && ["merchant", "distributor", "admin"].includes(ME.role);
+    target.innerHTML = `<div class="card"><h2>💳 كارت ${esc(c.card_id)}</h2>
+      <p>السباك: <b>${esc(c.plumber?.name || "")}</b> — التليفون: <b>${esc(c.plumber?.phone || "—")}</b></p>
+      <p>الحالة: <b>${CARD_STATUS_AR[c.status] || c.status}</b></p>
+      ${c.status === "locked" ? `<div class="err">🔒 الكارت مقفول — مفيش رصيد. لا يمكن الصرف.</div>` : ""}
+      ${c.status === "frozen" ? `<div class="err">🧊 الكارت مجمد — لا يمكن الصرف حتى يفك الأدمن التجميد.</div>` : ""}
+      ${a ? `<p>الرصيد: <b>${fmt(a.remaining)} ج</b> من ${fmt(a.value)} ج ${tierBadgeHTML(a.tier)} ${sectionLabelHTML(a.section)} — كود الكوبون: <code>${esc(a.code)}</code>${a.bonus?.valuePct ? ` — زيادة التأخير الحالية: +${a.bonus.valuePct}%` : ""}</p>` : ""}
+      ${canConfirm && a ? `<div class="row"><input type="number" id="cardRedeemAmt" value="${a.remaining}" min="1" max="${a.remaining}" step="1" style="max-width:150px" placeholder="مبلغ الصرف">
+      <input id="cardBranch" placeholder="الفرع (مثال: المحلة — الشعبية)" style="max-width:220px">
+      <button class="btn green" onclick="confirmCardRedeem(${a.id}, '${esc(c.card_id)}')">💰 تأكيد الصرف</button></div>
+      <p class="muted">تأكيد الصرف يصرف المبلغ للسباك، ويقفل الكارت فورًا لو اتصرف كله، ويسجل إيصال صرف كامل (مين أكد، الفرع، المبلغ، النقاط).</p>` : ""}
+      ${c.status === "unlocked" && !canConfirm ? `<p class="muted">الصرف يتم من عند المحاسب/التاجر أو الأدمن.</p>` : ""}
+      <div class="row mt"><button class="btn ghost" onclick="showCardHistory(${c.id})">🧾 سجل صرف الكارت</button></div>
+      <div id="cardHistoryBox" class="mt"></div></div>`;
+  } catch (e) {
+    target.innerHTML = `<div class="card"><div class="err">${esc(e.message)}</div></div>`;
+  }
+}
+async function confirmCardRedeem(couponId, cardCode) {
+  const amt = +($("#cardRedeemAmt") || {}).value || 0;
+  const branch = ($("#cardBranch") || {}).value || "";
+  if (!amt || amt <= 0) { alert("اكتب مبلغ الصرف"); return; }
+  if (!confirm(`تأكيد صرف ${amt} ج من كارت ${cardCode}؟`)) return;
+  try {
+    const r = await api("POST", `/api/coupons/${couponId}/redeem`, { amount: amt, branch });
+    const d = r.redeemed || {};
+    alert(`تم الصرف ${d.fully ? "بالكامل ✅" : "جزئيًا 💰"}\nالكوبون: ${d.code}\nالمبلغ المصروف: ${fmt(d.amount)} ج\nالمبلغ المستلم: ${fmt(d.payout)} ج${d.extraPoints > 0 ? `\nزيادة النقاط: +${fmt(d.extraPoints)} نقطة` : ""}\nالمتبقي: ${fmt(d.remaining)} ج${d.cardLocked ? "\n🔒 الكارت اتقفل تاني" : ""}`);
+    showCardScan(cardCode);
+  } catch (e) { alert(e.message); }
+}
+async function showCardHistory(cardId, boxId) {
+  const box = (boxId && document.getElementById(boxId)) || $("#cardHistoryBox") || $("#main");
+  box.innerHTML = `<div class="card center muted">جاري تحميل سجل الصرف...</div>`;
+  try {
+    const r = await api("GET", `/api/cards/${cardId}/history`);
+    box.innerHTML = `<div class="card"><h3>🧾 سجل صرف الكارت</h3>${redemptionTableHTML(r.redemptions)}</div>`;
+  } catch (e) { box.innerHTML = `<div class="card"><div class="err">${esc(e.message)}</div></div>`; }
+}
+
 // ---------------- طلبات الكوبونات ----------------
 async function vRequests() {
   const r = await api("GET", "/api/coupon-requests");
   const STATUS_AR = { pending: "⏳ معلّق", approved: "✅ معتمد", rejected: "❌ مرفوض" };
   return `<div class="card"><h2>📩 طلبات الكوبونات</h2>
-    <p class="muted">حفظ شغل سباك ينشئ تلقائيًا طلب كوبون للأدمن — وقيمة الكوبون = أجرة السباك كاملة المحسوبة بنفس معادلة الحاسبة.</p>
+    <p class="muted">حفظ شغل سباك ينشئ تلقائيًا طلب كوبون للأدمن — وقيمة الكوبون = أجرة السباك كاملة المحسوبة بنفس معادلة الحاسبة، وتتحول لفئة ثابتة 200 / 300 / 500 ج (فوق 500: 500 + فئة الباقي).</p>
     ${r.requests.map(x => `<div class="coupon"><b>طلب #${x.id}</b> — عرض سباك #${x.job_id} — الفني: ${esc(x.technician?.name || "")} — المندوب: ${esc(x.requestedBy?.name || "")}
     <span class="badge ${x.status === "pending" ? "amber" : x.status === "approved" ? "green" : "grey"}">${STATUS_AR[x.status] || x.status}</span>
-    <br>أجرة السباك: <b>${fmt(x.laborTotal)} ج</b> — قيمة الكوبون: <b>${fmt(x.value)} ج</b>
+    <br>أجرة السباك: <b>${fmt(x.laborTotal)} ج</b> — الفئات: <b>${(x.tiers || []).map(t => fmt(t) + " ج").join(" + ")}</b> ${sectionLabelHTML(x.section)}
     ${x.coupon ? `<br>الكوبون: <code>${esc(x.coupon.code)}</code> — ${fmt(x.coupon.value)} ج` : ""}
     ${x.note ? `<br><span class="muted">ملاحظة: ${esc(x.note)}</span>` : ""}
     <pre class="lines">${x.items.map(i => `${i.qty} ${i.unit === "meter" ? "متر" : "قطعة"} ${i.name} ${i.size} — ${fmt(i.labor)} ج`).join("\n")}</pre>
-    ${x.status === "pending" && ME.role === "admin" ? `<div class="row mt"><button class="btn small green" onclick="approveRequest(${x.id})">✅ اعتماد وإصدار الكوبون (${fmt(x.value)} ج)</button><button class="btn small danger" onclick="rejectRequest(${x.id})">❌ رفض</button></div>` : ""}
+    ${x.status === "pending" && ME.role === "admin" ? `<div class="row mt">
+      <input id="tiersInput${x.id}" placeholder="فئات مخصصة: 500,300 (اختياري — بدل التقسيم التلقائي)" style="max-width:280px">
+      ${!x.card ? `<button class="btn small green" onclick="approveRequest(${x.id}, {createCard:true})">✅ اعتماد + إصدار كارت وشحنه (${fmt((x.tiers || [0])[0])} ج)</button>
+      <button class="btn small" onclick="approveRequest(${x.id}, {toCard:false})">اعتماد كوبون ورقي</button>`
+      : x.card.status === "unlocked" ? `<span class="muted">الكارت ${esc(x.card.card_id)} مفتوح وفيه رصيد — لازم يتصرف الأول.</span>
+      <button class="btn small" onclick="approveRequest(${x.id}, {toCard:false})">اعتماد كوبون ورقي</button>`
+      : x.card.status === "frozen" ? `<span class="muted">الكارت ${esc(x.card.card_id)} مجمد — الاعتماد هيكون كوبونات ورقية.</span>
+      <button class="btn small" onclick="approveRequest(${x.id}, {toCard:false})">اعتماد كوبون ورقي</button>`
+      : `<button class="btn small green" onclick="approveRequest(${x.id})">✅ اعتماد وشحن الكارت ${esc(x.card.card_id)} (${fmt((x.tiers || [0])[0])} ج)</button>
+      <button class="btn small" onclick="approveRequest(${x.id}, {toCard:false})">اعتماد كوبون ورقي</button>`}
+      <button class="btn small danger" onclick="rejectRequest(${x.id})">❌ رفض</button></div>` : ""}
     <div class="muted">${esc(x.created_at.slice(0, 16))}</div></div>`).join("") || `<p class="muted">لا توجد طلبات كوبونات</p>`}</div>`;
 }
-async function approveRequest(id) {
-  if (!confirm("اعتماد الطلب وإصدار الكوبون بقيمة أجرة السباك كاملة؟")) return;
-  try { const j = await api("POST", `/api/coupon-requests/${id}/approve`, {}); alert(`تم الاعتماد ✅\nالكوبون: ${j.coupon.code}\nالقيمة: ${j.coupon.value} ج`); showTab("requests"); }
-  catch (e) { alert(e.message); }
+async function approveRequest(id, opts) {
+  opts = opts || {};
+  // الفئات المخصصة (اختياري): الأدمن يكتب 500,300 مثلًا فيختر التقسيم بنفسه بدل التلقائي
+  const tiersEl = document.getElementById("tiersInput" + id);
+  const tiersTxt = tiersEl ? tiersEl.value.trim() : "";
+  if (tiersTxt) {
+    const tiers = tiersTxt.split(/[,\s]+/).map(s => +s).filter(n => n > 0);
+    if (!tiers.length) { alert("اكتب الفئات بالأرقام مفصولة بفاصلة، مثال: 500,300"); return; }
+    opts.tiers = tiers;
+  }
+  const label = opts.createCard ? "اعتماد الطلب وإصدار كارت بلاستيك جديد للفني وشحنه بأول فئة؟" :
+    opts.toCard === false ? "اعتماد الطلب وإصدار كوبونات ورقية بالفئات؟" :
+    "اعتماد الطلب وشحن كارت الفني بأول فئة؟";
+  if (!confirm(label)) return;
+  try {
+    const j = await api("POST", `/api/coupon-requests/${id}/approve`, opts);
+    const couponsTxt = (j.coupons || [j.coupon]).map(c => `${c.code} (${fmt(c.value)} ج)`).join("، ");
+    alert(`تم الاعتماد ✅\nالكوبونات: ${couponsTxt}${j.loadedOnCard ? `\nتم شحن الكارت: ${j.card.card_id} بفئة ${fmt(j.coupons[0].value)} ج${j.coupons.length > 1 ? " — وباقي الفئات كوبونات ورقية" : ""}` : ""}${j.cardNote ? `\n${j.cardNote}` : ""}`);
+    showTab("requests");
+  } catch (e) { alert(e.message); }
 }
 async function rejectRequest(id) {
   const note = prompt("سبب الرفض (اختياري):", "") || "";
@@ -494,14 +667,15 @@ async function saveJob() {
 
 // ---------------- عروضي ونقاطي (فني) ----------------
 async function vOffers() {
-  const [jobs, me] = await Promise.all([api("GET", "/api/plumber-jobs"), api("GET", "/api/me")]);
+  const [jobs, me, red] = await Promise.all([api("GET", "/api/plumber-jobs"), api("GET", "/api/me"), api("GET", "/api/redemptions").catch(() => ({ redemptions: [] }))]);
   return `<div class="card"><h2>⭐ عروضي ونقاطي</h2>
     <div class="stat"><b>${fmt(me.user.points)}</b><span>رصيد نقاطك (النقطة = 1 ج)</span></div>
     <h3 class="mt">عروض السباك الخاصة بي</h3>
     ${jobs.jobs.map(j => `<div class="coupon"><b>عرض #${j.id}</b> — أجرة ${fmt(j.labor_total)} ج — نقاط ${fmt(j.points)} ${j.coupon_code ? `— كوبون: <code>${esc(j.coupon_code)}</code>` : ""}<br><span class="muted">${esc(j.created_at.slice(0, 16))}</span><pre class="lines">${j.items.map(i => `${i.qty} ${i.unit === "meter" ? "متر" : "قطعة"} ${i.name} ${i.size} — ${fmt(i.labor)} ج`).join("\n")}</pre>
     <div class="row mt">${photoInputHTML("job", j.id)}</div>
     <div class="photos mt" data-entity="job:${j.id}"></div></div>`).join("") || `<p class="muted">لا توجد عروض بعد</p>`}
-  </div>`;
+  </div>
+  <div class="card"><h2>🧾 سجل صرفي</h2>${redemptionTableHTML(red.redemptions)}</div>`;
 }
 
 // ---------------- كتالوج الهدايا (فني + أدمن + مندوب) ----------------

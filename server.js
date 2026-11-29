@@ -134,6 +134,40 @@ CREATE TABLE IF NOT EXISTS coupon_requests (
   FOREIGN KEY(technician_id) REFERENCES users(id), FOREIGN KEY(requested_by) REFERENCES users(id),
   FOREIGN KEY(coupon_id) REFERENCES coupons(id), FOREIGN KEY(decided_by) REFERENCES users(id)
 );
+-- كروت السباكين البلاستيكية: كارت دائم واحد لكل سباك (رقم مطبوع GAD-C-XXXX هو الـ QR)،
+-- مقفول افتراضيًا، يتشحن بقيمة الكوبون عند اعتماد طلب الشغل، ويتقفل تاني فور صرفه.
+-- القيمة تعيش في السيستم ككوبون مرتبط بالكارت (coupons.card_id)، والكارت نفسه لا يُعاد طبعه.
+CREATE TABLE IF NOT EXISTS cards (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, card_id TEXT UNIQUE NOT NULL,
+  plumber_id INTEGER NOT NULL, status TEXT DEFAULT 'locked',
+  active_coupon_id INTEGER, created_by INTEGER NOT NULL,
+  created_at TEXT DEFAULT (datetime('now')),
+  FOREIGN KEY(plumber_id) REFERENCES users(id),
+  FOREIGN KEY(active_coupon_id) REFERENCES coupons(id),
+  FOREIGN KEY(created_by) REFERENCES users(id)
+);
+-- سجل كل محاولة مسح كارت (من شاشة التحقق) — بما فيها الفاشلة والمكررة، لكشف التقليد
+CREATE TABLE IF NOT EXISTS card_scan_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, card_id INTEGER,
+  scanned_code TEXT NOT NULL, scanned_by INTEGER NOT NULL,
+  result TEXT NOT NULL, detail TEXT DEFAULT '',
+  created_at TEXT DEFAULT (datetime('now')),
+  FOREIGN KEY(card_id) REFERENCES cards(id),
+  FOREIGN KEY(scanned_by) REFERENCES users(id)
+);
+-- إيصال الصرف الكامل: كود الكوبون/الكارت، السباك صاحب الكارت، مين أكد الصرف،
+-- الفرع، المبلغ المصروف، المدفوع بعد زيادة التأخير، والنقاط المحسوبة —
+-- يُكتب من نفس مسار صرف الكوبونات الحالي (نفس معادلة النقاط وزيادة التأخير).
+CREATE TABLE IF NOT EXISTS redemptions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, coupon_id INTEGER NOT NULL,
+  card_id INTEGER, plumber_id INTEGER NOT NULL, confirmed_by INTEGER NOT NULL,
+  branch TEXT DEFAULT '', amount REAL NOT NULL, payout REAL NOT NULL, points REAL DEFAULT 0,
+  created_at TEXT DEFAULT (datetime('now')),
+  FOREIGN KEY(coupon_id) REFERENCES coupons(id),
+  FOREIGN KEY(card_id) REFERENCES cards(id),
+  FOREIGN KEY(plumber_id) REFERENCES users(id),
+  FOREIGN KEY(confirmed_by) REFERENCES users(id)
+);
 CREATE TABLE IF NOT EXISTS gift_requests (
   id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL,
   gift_key TEXT NOT NULL, gift_name TEXT NOT NULL, points_cost REAL NOT NULL,
@@ -206,6 +240,13 @@ for (const col of ["redeemed_value REAL", "redeemed_at TEXT", "remaining_value R
   if (!db.prepare("SELECT 1 FROM pragma_table_info('coupons') WHERE name=?").get(name))
     db.exec(`ALTER TABLE coupons ADD COLUMN ${col}`);
 }
+// ربط الكوبون بالكارت البلاستيك: NULL = كوبون ورقي (السلوك الحالي كما هو)،
+// رقم = كوبون مشحون على كارت سباك
+if (!db.prepare("SELECT 1 FROM pragma_table_info('coupons') WHERE name='card_id'").get())
+  db.exec("ALTER TABLE coupons ADD COLUMN card_id INTEGER");
+// قسم الكوبون (ppr / white) — يحدد لون النسخة المطبوعة من الفئة (6 نسخ: 3 خضرا + 3 بيضا)
+if (!db.prepare("SELECT 1 FROM pragma_table_info('coupons') WHERE name='section'").get())
+  db.exec("ALTER TABLE coupons ADD COLUMN section TEXT DEFAULT ''");
 // المتبقي الافتراضي: الكوبونات المستبدلة بالكامل متبقيها 0، والباقي قيمتها كاملة
 db.exec("UPDATE coupons SET remaining_value = CASE WHEN status='redeemed' THEN 0 ELSE value END WHERE remaining_value IS NULL");
 db.exec("UPDATE coupons SET status='partial' WHERE status='available' AND remaining_value IS NOT NULL AND remaining_value > 0 AND remaining_value < value");
@@ -585,6 +626,44 @@ app.get("/api/dashboard", auth, (req, res) => {
 // ---------------------------------------------------------------------------
 // API: coupons
 // ---------------------------------------------------------------------------
+const ROLE_AR = { admin: "الأدمن", distributor: "الموزع", merchant: "التاجر", technician: "الفني (السباك)", salesrep: "المندوب" };
+// فئات الكوبونات الثابتة (روني 2026-11-29): 200 / 300 / 500 جنيه للبولى (PPR) وللأبيض/الصرف (UPVC) — 6 فئات إجمالًا.
+// معادلة الأجرة الحالية هي مصدر الفئة (لا تلغيها): أجرة ≤200 → 200، ≤300 → 300، ≤500 → 500، فوق 500 → 500 + فئة الباقي.
+const TIERS = [200, 300, 500];
+const TIER_META = {
+  200: { label: "فئة 200 جنيه", color: "#B87333", colorName: "برونزي" },
+  300: { label: "فئة 300 جنيه", color: "#7A8A99", colorName: "فضي" },
+  500: { label: "فئة 500 جنيه", color: "#D4A017", colorName: "ذهبي" },
+};
+const SECTION_META = {
+  ppr: { label: "البولي PPR", color: "#1E7A34" },
+  white: { label: "الأبيض / الصرف UPVC", color: "#1F4E79" },
+};
+function denominationFor(value) {
+  const v = Number(value);
+  if (!v || v <= 0) return [];
+  const out = [];
+  let rest = v;
+  while (rest > 500) { out.push(500); rest = round2(rest - 500); }
+  out.push(rest <= 200 ? 200 : rest <= 300 ? 300 : 500);
+  return out;
+}
+function tierOf(value) { const n = Number(value); return TIERS.includes(n) ? n : null; }
+// قسم الشغلانة من بنودها (الأجرة الأكبر يحدد لون الكوبون المطبوع؛ الجوان يُحسب مع الأبيض)
+function jobSection(itemsJson) {
+  const labor = { ppr: 0, white: 0, gasket: 0, other: 0 };
+  try {
+    for (const l of JSON.parse(itemsJson || "[]")) {
+      const s = l.section || "other";
+      if (labor[s] === undefined) labor[s] = 0;
+      labor[s] += Number(l.labor || 0);
+    }
+  } catch {}
+  labor.white += labor.gasket || 0;
+  if ((labor.ppr || 0) >= (labor.white || 0) && (labor.ppr || 0) > 0) return "ppr";
+  if ((labor.white || 0) > 0) return "white";
+  return "ppr";
+}
 function couponCode() {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   let code;
@@ -600,7 +679,7 @@ app.get("/api/coupons", auth, (req, res) => {
   if (u.role === "admin") rows = db.prepare("SELECT * FROM coupons ORDER BY id DESC LIMIT 100").all();
   else rows = db.prepare("SELECT * FROM coupons WHERE owner_id=? OR created_by=? ORDER BY id DESC LIMIT 100").all(u.id, u.id);
   // زيادة التأخير الحالية لكل كوبون — لعرض المتبقي بعد التحويل بالنسبة مباشرة على الكارت
-  res.json({ ok: true, coupons: rows.map(c => ({ ...c, bonus: delayBonus(c.created_at) })) });
+  res.json({ ok: true, coupons: rows.map(c => ({ ...c, tier: tierOf(c.value), bonus: delayBonus(c.created_at) })) });
 });
 // QR لكل كوبون: يفتح رابط استبدال الكوبون (يملأ الكود تلقائيًا عند المسح)
 app.get("/api/coupons/:id/qr", auth, (req, res) => {
@@ -623,7 +702,7 @@ app.get("/api/coupons/by-code/:code", auth, (req, res) => {
   if (u.role !== "admin" && c.owner_id !== u.id && c.created_by !== u.id)
     return res.status(403).json({ ok: false, error: "الكوبون ليس ملكك" });
   const bonus = delayBonus(c.created_at);
-  res.json({ ok: true, coupon: c, remaining: c.remaining_value != null ? Number(c.remaining_value) : Number(c.value), bonus });
+  res.json({ ok: true, coupon: { ...c, tier: tierOf(c.value) }, remaining: c.remaining_value != null ? Number(c.remaining_value) : Number(c.value), bonus });
 });
 app.post("/api/coupons", auth, requireRole("admin"), (req, res) => {
   const { value, product } = req.body || {};
@@ -650,8 +729,38 @@ app.post("/api/coupons/:id/send", auth, (req, res) => {
 app.post("/api/coupons/:id/redeem", auth, (req, res) => {
   const c = db.prepare("SELECT * FROM coupons WHERE id=?").get(req.params.id);
   if (!c) return res.status(404).json({ ok: false, error: "الكوبون غير موجود" });
-  if (c.owner_id !== req.user.id && req.user.role !== "admin") return res.status(403).json({ ok: false, error: "الكوبون ليس ملكك" });
-  if (c.status === "redeemed") return res.status(400).json({ ok: false, error: "الكوبون مستبدل بالكامل" });
+  // الكوبونات الورقية: الصرف لصاحب الكوبون أو الأدمن فقط (كما هي).
+  // كوبونات الكروت: المحاسب/التاجر أو الموزع يقدر يأكد الصرف عند الكاشير —
+  // هو "المؤكد" فقط، والقيمة والنقاط تروح لصاحب الكارت (السباك).
+  const isCard = c.card_id != null;
+  const canConfirm = c.owner_id === req.user.id || req.user.role === "admin" ||
+    (isCard && (req.user.role === "merchant" || req.user.role === "distributor"));
+  if (!canConfirm) return res.status(403).json({ ok: false, error: "الكوبون ليس ملكك" });
+  if (c.status === "redeemed") {
+    if (isCard) logCardScan(c.card_id, c.code, req.user.id, "redeem_blocked_used", "محاولة صرف كوبون مستبدل بالكامل");
+    return res.status(400).json({ ok: false, error: "الكوبون مستبدل بالكامل" });
+  }
+  // كارت الكوبون لازم يكون مفتوح (مش مقفول ولا مجمد) وقت الصرف
+  let card = null;
+  if (isCard) {
+    card = db.prepare("SELECT * FROM cards WHERE id=?").get(c.card_id);
+    if (!card) return res.status(400).json({ ok: false, error: "كارت الكوبون غير موجود" });
+    if (card.status === "frozen") {
+      logCardScan(card.id, c.code, req.user.id, "redeem_blocked_frozen", "محاولة صرف من كارت مجمد");
+      return res.status(400).json({ ok: false, error: "الكارت مجمد — لا يمكن الصرف" });
+    }
+    if (card.status !== "unlocked") {
+      logCardScan(card.id, c.code, req.user.id, "redeem_blocked_locked", "محاولة صرف من كارت مقفول");
+      return res.status(400).json({ ok: false, error: "الكارت مقفول — مفيش رصيد" });
+    }
+  }
+  // الفرع: يُكتب عند تأكيد الصرف، أو يُؤخذ من بيانات المؤكد (الشركة/العنوان)
+  const branch = String(((req.body || {}).branch) || "").trim() ||
+    (req.user.company || req.user.address || "");
+  // المستفيد بالنقاط والقيمة هو صاحب الكوبون دائمًا (للكوبون الورقي هو نفسه
+  // الصارف؛ لكارت السباك هو السباك حتى لو المحاسب هو من أكد الصرف).
+  const ownerId = c.owner_id;
+  const owner = db.prepare("SELECT * FROM users WHERE id=?").get(ownerId);
   // الصرف الجزئي: مبلغ يدخله صاحب الكوبون، أقل من أو يساوي المتبقي (بدون مبلغ = المتبقي كله)
   const remaining = c.remaining_value != null ? Number(c.remaining_value) : Number(c.value);
   let amount = req.body && req.body.amount != null && req.body.amount !== "" ? Number(req.body.amount) : remaining;
@@ -675,21 +784,34 @@ app.post("/api/coupons/:id/redeem", auth, (req, res) => {
     db.prepare("UPDATE coupons SET status=?, remaining_value=?, redeemed_value=COALESCE(redeemed_value,0)+?, redeemed_at=datetime('now') WHERE id=?")
       .run(fully ? "redeemed" : "partial", fully ? 0 : newRemaining, payout, c.id);
     if (extraPoints > 0) {
-      db.prepare("UPDATE users SET points = points + ? WHERE id=?").run(extraPoints, req.user.id);
+      db.prepare("UPDATE users SET points = points + ? WHERE id=?").run(extraPoints, ownerId);
       db.prepare("INSERT INTO points_ledger (user_id,points,reason,job_id) VALUES (?,?,?,?)")
-        .run(req.user.id, extraPoints, `زيادة تأخير صرف جزئي كوبون ${c.code} (+${bonus.pointsPct}% من ${jobPoints} نقطة × ${Math.round(fraction * 100)}%)`, job ? job.id : null);
-      logTx(req.user.id, "points_bonus", extraPoints,
+        .run(ownerId, extraPoints, `زيادة تأخير صرف جزئي كوبون ${c.code} (+${bonus.pointsPct}% من ${jobPoints} نقطة × ${Math.round(fraction * 100)}%)`, job ? job.id : null);
+      logTx(ownerId, "points_bonus", extraPoints,
         `زيادة نقاط تأخير صرف جزئي كوبون ${c.code} (+${bonus.pointsPct}% × ${Math.round(fraction * 100)}% من ${jobPoints} نقطة = ${extraPoints} نقطة)`, c.id);
     }
-    const detail = `صرف ${fully ? "كامل" : "جزئي"} كوبون ${c.code} — المبلغ المصروف ${amount} ج${bonus.valuePct > 0 ? ` + زيادة تأخير ${bonus.valuePct}% (بعد ${bonus.days} يوم)` : ""} = ${payout} ج — المتبقي بعد الصرف: ${fully ? 0 : newRemaining} ج`;
+    const confirmer = req.user.id === ownerId ? "" : ` — أكد الصرف: ${req.user.name} (${ROLE_AR[req.user.role] || req.user.role})`;
+    const branchTxt = branch ? ` — الفرع: ${branch}` : "";
+    const detail = `صرف ${fully ? "كامل" : "جزئي"} كوبون ${c.code} — صاحب الكوبون: ${owner ? owner.name : ""}${confirmer}${branchTxt} — المبلغ المصروف ${amount} ج${bonus.valuePct > 0 ? ` + زيادة تأخير ${bonus.valuePct}% (بعد ${bonus.days} يوم)` : ""} = ${payout} ج — المتبقي بعد الصرف: ${fully ? 0 : newRemaining} ج`;
     const pointsDetail = extraPoints > 0 ? ` + زيادة نقاط ${extraPoints} نقطة (+${bonus.pointsPct}% من الجزء المصروف)` : "";
-    logTx(req.user.id, "coupon_redeem", payout, detail + pointsDetail, c.id);
-    notify(req.user.id, fully ? "تم صرف الكوبون بالكامل ✅" : "تم صرف جزء من الكوبون 💰", detail + pointsDetail, "coupon", c.id);
+    logTx(ownerId, "coupon_redeem", payout, detail + pointsDetail, c.id);
+    notify(ownerId, fully ? "تم صرف الكوبون بالكامل ✅" : "تم صرف جزء من الكوبون 💰", detail + pointsDetail, "coupon", c.id);
+    // إيصال الصرف الكامل (كود الكوبون/الكارت، السباك، المؤكد، الفرع، المبلغ،
+    // المدفوع، النقاط) — بنفس مسار الصرف الحالي ومعادلته، بدون معادلة جديدة.
+    db.prepare(`INSERT INTO redemptions (coupon_id,card_id,plumber_id,confirmed_by,branch,amount,payout,points)
+      VALUES (?,?,?,?,?,?,?,?)`).run(c.id, isCard ? c.card_id : null, ownerId, req.user.id, branch, amount, payout, extraPoints);
+    if (isCard) {
+      logCardScan(card.id, c.code, req.user.id, "redeemed",
+        `صرف ${fully ? "كامل" : "جزئي"} ${amount} ج (المدفوع ${payout} ج) — الفرع: ${branch || "—"}`);
+      // بعد الصرف الكامل يتقفل الكارت فورًا؛ بعد الجزئي يفضل مفتوح بالمتبقي
+      if (fully) db.prepare("UPDATE cards SET status='locked', active_coupon_id=NULL WHERE id=?").run(card.id);
+    }
     db.exec("COMMIT");
   } catch (e) { db.exec("ROLLBACK"); throw e; }
   res.json({ ok: true, redeemed: { code: c.code, originalValue: c.value, amount, days: bonus.days,
     valuePct: bonus.valuePct, payout, pointsPct: bonus.pointsPct, extraPoints, jobPoints,
-    remaining: fully ? 0 : newRemaining, fully } });
+    remaining: fully ? 0 : newRemaining, fully, branch, confirmedBy: req.user.name,
+    cardLocked: isCard && fully } });
 });
 // حذف كوبون (الأدمن فقط): أي كوبون مهما كانت حالته — متاح، متبقٍ جزئي، أو مستبدل.
 // الحذف يُسجَّل في سجل الحركات بكود الكوبون وقيمته وحالته والمتبقي قبل الحذف،
@@ -777,8 +899,10 @@ function requestRow(r) {
   const tech = db.prepare("SELECT id,name,username FROM users WHERE id=?").get(r.technician_id);
   const by = db.prepare("SELECT id,name,username FROM users WHERE id=?").get(r.requested_by);
   const cp = r.coupon_id ? db.prepare("SELECT code,value FROM coupons WHERE id=?").get(r.coupon_id) : null;
+  const card = db.prepare("SELECT * FROM cards WHERE plumber_id=? ORDER BY id DESC LIMIT 1").get(r.technician_id);
   return { ...r, items: JSON.parse(r.items_json), technician: tech || null, requestedBy: by || null,
-    coupon: cp || null, value: r.value, laborTotal: r.labor_total };
+    coupon: cp || null, card: card ? cardView(card) : null, value: r.value, laborTotal: r.labor_total,
+    tiers: denominationFor(r.value), section: jobSection(r.items_json) };
 }
 app.get("/api/coupon-requests", auth, (req, res) => {
   const u = req.user;
@@ -799,21 +923,69 @@ app.post("/api/coupon-requests/:id/approve", auth, requireRole("admin"), (req, r
   if (!job) return res.status(400).json({ ok: false, error: "شغل السباك المرتبط غير موجود" });
   // قيمة الكوبون = أجرة السباك الكاملة المحسوبة من الشغل بنفس معادلة الحاسبة
   // (القيمة محفوظة في الطلب من وقت حفظ الشغل — لا إدخال يدوي هنا).
+  // الفئات الثابتة (روني 2026-11-29): الأجرة تتحول لفئة 200/300/500؛ فوق 500
+  // تتقسم: 500 + فئة الباقي (أو الأدمن يختار الفئات صراحة في body.tiers).
+  // بونص التأخير والنقاط يتحسبوا على القيمة المشحونة (قيمة الكوبون = الفئة)
+  // بنفس قواعد الكوبونات الحالية — لا معادلة جديدة.
   const value = rq.value;
-  const code = couponCode();
-  const cr = db.prepare("INSERT INTO coupons (code,value,remaining_value,product,owner_id,created_by) VALUES (?,?,?,?,?,?)")
-    .run(code, value, value, "عرض سباك", rq.technician_id, req.user.id);
+  const body = req.body || {};
+  let tiers;
+  if (Array.isArray(body.tiers) && body.tiers.length) {
+    tiers = body.tiers.map(Number);
+    if (!tiers.every(t => TIERS.includes(t)))
+      return res.status(400).json({ ok: false, error: "الفئات المسموحة: 200 أو 300 أو 500 جنيه فقط" });
+    if (tiers.reduce((a, b) => a + b, 0) < value)
+      return res.status(400).json({ ok: false, error: `مجموع الفئات (${tiers.reduce((a, b) => a + b, 0)} ج) أقل من أجرة السباك (${value} ج) — لا يمكن تقليل قيمة الكوبون` });
+  } else {
+    tiers = denominationFor(value);
+  }
+  const section = jobSection(rq.items_json);
+  const tiersText = tiers.map(t => `${t} ج`).join(" + ");
+  // الكارت البلاستيك: أول فئة (الأكبر) تتشحن على الكارت لو فيه كارت فاضي؛
+  // باقي الفئات — لو فيه تقسيم — كوبونات ورقية للسباك نفسه.
+  // لو مفيش كارت وطُلب إنشاء واحد (createCard)، يتعمل الأول ويتشحن عليه.
+  let card = db.prepare("SELECT * FROM cards WHERE plumber_id=? ORDER BY id DESC LIMIT 1").get(rq.technician_id);
+  let loadedOnCard = false;
+  let cardNote = "";
+  if (!card && body.createCard) {
+    const cardId = cardIdGen();
+    const cr0 = db.prepare("INSERT INTO cards (card_id,plumber_id,status,created_by) VALUES (?,?, 'locked', ?)")
+      .run(cardId, rq.technician_id, req.user.id);
+    card = db.prepare("SELECT * FROM cards WHERE id=?").get(cr0.lastInsertRowid);
+    logTx(req.user.id, "card_create", 0, `إصدار كارت بلاستيك ${cardId} للفني (مع اعتماد طلب #${rq.id})`, card.id);
+  }
+  if (card && card.status === "unlocked" && body.toCard !== false) {
+    // الكارت عليه رصيد لم يُصرف — لازم يتصرف الأول، أو الاعتماد كورقي صراحة
+    return res.status(400).json({ ok: false, error: `الكارت ${card.card_id} مفتوح وفيه رصيد لم يُصرف بعد — اصرف الرصيد أولًا، أو اعتمد الطلب ككوبون ورقي`,
+      code: "card_busy", card: cardView(card) });
+  }
+  if (card && card.status === "frozen") { cardNote = "الكارت مجمد — تم إصدار كوبونات ورقية بدلًا من الشحن"; card = null; }
+  const useCard = !!(card && body.toCard !== false);
+  const created = [];
+  tiers.forEach((tier, i) => {
+    const code = couponCode();
+    const cr = db.prepare("INSERT INTO coupons (code,value,remaining_value,product,owner_id,created_by,card_id,section) VALUES (?,?,?,?,?,?,?,?)")
+      .run(code, tier, tier, "عرض سباك", rq.technician_id, req.user.id, (useCard && i === 0) ? card.id : null, section);
+    created.push({ id: cr.lastInsertRowid, code, value: tier, owner_id: rq.technician_id, status: "available", section, tier });
+  });
+  if (useCard) {
+    db.prepare("UPDATE cards SET status='unlocked', active_coupon_id=? WHERE id=?").run(created[0].id, card.id);
+    loadedOnCard = true;
+    // إعادة قراءة الكارت بعد التحديث — الصف القديم فيه active_coupon_id قديم فيرجع activeCoupon=null
+    card = db.prepare("SELECT * FROM cards WHERE id=?").get(card.id);
+  }
   db.prepare("UPDATE coupon_requests SET status='approved', coupon_id=?, decided_by=?, decided_at=datetime('now') WHERE id=?")
-    .run(cr.lastInsertRowid, req.user.id, rq.id);
-  db.prepare("UPDATE plumber_jobs SET coupon_code=? WHERE id=?").run(code, rq.job_id);
+    .run(created[0].id, req.user.id, rq.id);
+  db.prepare("UPDATE plumber_jobs SET coupon_code=? WHERE id=?").run(created[0].code, rq.job_id);
   const tech = db.prepare("SELECT * FROM users WHERE id=?").get(rq.technician_id);
   const rep = db.prepare("SELECT * FROM users WHERE id=?").get(rq.requested_by);
-  logTx(tech.id, "coupon_receive", value, `كوبون عرض سباك ${code} بقيمة ${value} ج (طلب #${rq.id})`, cr.lastInsertRowid);
-  logTx(req.user.id, "coupon_create", value, `اعتماد طلب كوبون #${rq.id} — كوبون ${code} للفني ${tech.name}`, cr.lastInsertRowid);
-  notify(tech.id, "كوبون جديد 🎟️", `تم اعتماد طلب الكوبون وإصدار كوبون ${code} بقيمة ${value} ج من عرض سباك #${rq.job_id}`, "coupon", cr.lastInsertRowid);
+  logTx(tech.id, "coupon_receive", value, `كوبونات عرض سباك ${created.map(c => c.code + " (" + c.value + " ج)").join("، ")} — فئات ${tiersText} (أجرة ${value} ج، طلب #${rq.id})${loadedOnCard ? ` — تم شحن الكارت ${card.card_id} بفئة ${created[0].value} ج` : ""}`, created[0].id);
+  logTx(req.user.id, "coupon_create", value, `اعتماد طلب كوبون #${rq.id} — فئات ${tiersText} للفني ${tech.name}${loadedOnCard ? ` (شحن كارت ${card.card_id} بفئة ${created[0].value} ج)` : ""}`, created[0].id);
+  notify(tech.id, "كوبون جديد 🎟️", `تم اعتماد طلب الكوبون وإصدار ${created.length > 1 ? "كوبونات" : "كوبون"} ${created.map(c => c.code + " (" + c.value + " ج)").join("، ")} من عرض سباك #${rq.job_id}${loadedOnCard ? ` — وتم شحن كارتك ${card.card_id} بفئة ${created[0].value} ج` : ""}`, "coupon", created[0].id);
   if (rep && rep.id !== tech.id)
-    notify(rep.id, "تم اعتماد طلب الكوبون ✅", `الأدمن اعتمد طلب الكوبون #${rq.id} وأصدر كوبون ${code} بقيمة ${value} ج للفني ${tech.name}`, "coupon", cr.lastInsertRowid);
-  res.json({ ok: true, coupon: { id: cr.lastInsertRowid, code, value, owner_id: tech.id, status: "available" } });
+    notify(rep.id, "تم اعتماد طلب الكوبون ✅", `الأدمن اعتمد طلب الكوبون #${rq.id} وأصدر ${created.map(c => c.code + " (" + c.value + " ج)").join("، ")} للفني ${tech.name}${loadedOnCard ? ` (شحن كارت ${card.card_id} بفئة ${created[0].value} ج)` : ""}`, "coupon", created[0].id);
+  res.json({ ok: true, coupon: created[0], coupons: created, tiers, section,
+    loadedOnCard, card: loadedOnCard ? cardView(card) : null, cardNote });
 });
 app.post("/api/coupon-requests/:id/reject", auth, requireRole("admin"), (req, res) => {
   const rq = db.prepare("SELECT * FROM coupon_requests WHERE id=?").get(req.params.id);
@@ -826,6 +998,166 @@ app.post("/api/coupon-requests/:id/reject", auth, requireRole("admin"), (req, re
   const rep = db.prepare("SELECT * FROM users WHERE id=?").get(rq.requested_by);
   if (rep) notify(rep.id, "تم رفض طلب الكوبون", `الأدمن رفض طلب الكوبون #${rq.id} للفني ${tech ? tech.name : ""}${note ? " — " + note : ""}`, "coupon_request", rq.id);
   res.json({ ok: true });
+});
+
+// ---------------------------------------------------------------------------
+// API: كروت السباكين البلاستيكية — دورة الكارت: مقفول افتراضيًا → يتشحن
+// بقيمة الكوبون عند اعتماد طلب الشغل → يتصرف عند المحاسب → يتقفل تاني فورًا.
+// نفس الكارت البلاستيك يُعاد استخدامه للأبد؛ القيمة تعيش في السيستم ككوبون
+// مرتبط بالكارت، فلا طباعة جديدة أبدًا.
+// ---------------------------------------------------------------------------
+const CARD_STATUS_AR = { locked: "🔒 مقفول", unlocked: "🔓 مفتوح (فيه رصيد)", frozen: "🧊 مجمد" };
+function cardIdGen() {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let id;
+  do {
+    id = "GAD-C-" + Array.from({ length: 4 }, () => chars[Math.floor(Math.random() * chars.length)]).join("");
+  } while (db.prepare("SELECT 1 FROM cards WHERE card_id=?").get(id));
+  return id;
+}
+function cardPlumber(card) {
+  return db.prepare("SELECT id,name,username,phone,company FROM users WHERE id=?").get(card.plumber_id);
+}
+function cardActiveCoupon(card) {
+  if (!card.active_coupon_id) return null;
+  const c = db.prepare("SELECT * FROM coupons WHERE id=?").get(card.active_coupon_id);
+  if (!c || c.status === "redeemed") return null;
+  return { ...c, tier: tierOf(c.value), remaining: c.remaining_value != null ? Number(c.remaining_value) : Number(c.value), bonus: delayBonus(c.created_at) };
+}
+function cardView(card) {
+  const plumber = cardPlumber(card);
+  const active = cardActiveCoupon(card);
+  // الحالة الفعلية: المجمد يفضل مجمدًا؛ غير ذلك مفتوح فقط لو فيه كوبون نشط فعلًا
+  const status = card.status === "frozen" ? "frozen" : (active ? "unlocked" : "locked");
+  return { ...card, status, plumber: plumber ? { id: plumber.id, name: plumber.name, username: plumber.username, phone: plumber.phone } : null,
+    activeCoupon: active, statusAr: CARD_STATUS_AR[status] || status };
+}
+function logCardScan(cardId, scannedCode, scannedBy, result, detail = "") {
+  db.prepare("INSERT INTO card_scan_log (card_id,scanned_code,scanned_by,result,detail) VALUES (?,?,?,?,?)")
+    .run(cardId || null, String(scannedCode || ""), scannedBy, result, String(detail || ""));
+}
+function redemptionRows(where, params) {
+  return db.prepare(`SELECT r.*, c.code AS coupon_code, u.name AS plumber_name, u.phone AS plumber_phone,
+      cf.name AS confirmed_by_name, cf.role AS confirmed_by_role
+    FROM redemptions r
+    LEFT JOIN coupons c ON c.id=r.coupon_id
+    LEFT JOIN users u ON u.id=r.plumber_id
+    LEFT JOIN users cf ON cf.id=r.confirmed_by
+    WHERE ${where} ORDER BY r.id DESC LIMIT 100`).all(...params);
+}
+// إصدار كارت جديد لسباك (الأدمن فقط) — كارت واحد شغال لكل سباك، مقفول لحين شحنه
+app.post("/api/cards", auth, requireRole("admin"), (req, res) => {
+  const tech = db.prepare("SELECT * FROM users WHERE id=? AND role='technician'").get(Number((req.body || {}).plumberId));
+  if (!tech) return res.status(400).json({ ok: false, error: "اختر فني صحيح" });
+  const existing = db.prepare("SELECT * FROM cards WHERE plumber_id=? AND status != 'frozen' ORDER BY id DESC LIMIT 1").get(tech.id);
+  if (existing) return res.status(400).json({ ok: false, error: `الفني لديه كارت بالفعل (${existing.card_id})` });
+  const cardId = cardIdGen();
+  const r = db.prepare("INSERT INTO cards (card_id,plumber_id,status,created_by) VALUES (?,?, 'locked', ?)")
+    .run(cardId, tech.id, req.user.id);
+  logTx(req.user.id, "card_create", 0, `إصدار كارت بلاستيك ${cardId} للفني ${tech.name}`, r.lastInsertRowid);
+  logTx(tech.id, "card_create", 0, `تم إصدار كارتك البلاستيك ${cardId} — الكارت مقفول لحين شحنه من شغل جديد`, r.lastInsertRowid);
+  notify(tech.id, "كارتك البلاستيك جاهز 💳", `تم إصدار كارتك ${cardId} — مقفول حاليًا، ويتفتح تلقائيًا لما المندوب يضغط شغلك ويعتمده الأدمن`, "card", r.lastInsertRowid);
+  res.json({ ok: true, card: cardView(db.prepare("SELECT * FROM cards WHERE id=?").get(r.lastInsertRowid)) });
+});
+// قائمة الكروت (أدمن + مندوب)
+app.get("/api/cards", auth, requireRole("admin", "salesrep"), (req, res) => {
+  const rows = db.prepare("SELECT * FROM cards ORDER BY id DESC LIMIT 200").all();
+  res.json({ ok: true, cards: rows.map(cardView) });
+});
+// كارت السباك نفسه
+app.get("/api/cards/mine", auth, requireRole("technician"), (req, res) => {
+  const card = db.prepare("SELECT * FROM cards WHERE plumber_id=? ORDER BY id DESC LIMIT 1").get(req.user.id);
+  if (!card) return res.json({ ok: true, card: null });
+  res.json({ ok: true, card: cardView(card) });
+});
+// التحقق من كارت بالرقم (من مسح QR أو كتابة يدوية) — كل محاولة مسح تُسجَّل،
+// بما فيها الفاشلة (كارت غير موجود / مقفول / مجمد) لكشف محاولات التقليد
+app.get("/api/cards/by-code/:code", auth, (req, res) => {
+  const code = String(req.params.code || "").trim().toUpperCase();
+  const card = db.prepare("SELECT * FROM cards WHERE card_id=?").get(code);
+  if (!card) {
+    logCardScan(null, code, req.user.id, "not_found", "كارت غير موجود");
+    return res.status(404).json({ ok: false, error: "الكارت غير موجود — تأكد من الرقم" });
+  }
+  const view = cardView(card);
+  const result = view.status === "frozen" ? "frozen" : view.status === "unlocked" ? "ok" : "locked";
+  logCardScan(card.id, code, req.user.id, result,
+    result === "ok" ? `كارت مفتوح — رصيد ${view.activeCoupon ? view.activeCoupon.remaining : 0} ج` :
+    result === "frozen" ? "الكارت مجمد" : "الكارت مقفول — مفيش رصيد");
+  res.json({ ok: true, card: view });
+});
+// تفاصيل كارت + آخر محاولات المسح (لمراجعة أي نشاط مشبوه على الكارت)
+app.get("/api/cards/:id", auth, (req, res) => {
+  const card = db.prepare("SELECT * FROM cards WHERE id=?").get(req.params.id);
+  if (!card) return res.status(404).json({ ok: false, error: "الكارت غير موجود" });
+  const u = req.user;
+  const isOwner = card.plumber_id === u.id;
+  if (u.role !== "admin" && u.role !== "salesrep" && u.role !== "merchant" && u.role !== "distributor" && !isOwner)
+    return res.status(403).json({ ok: false, error: "لا تملك صلاحية عرض هذا الكارت" });
+  const view = cardView(card);
+  view.recentScans = db.prepare(`SELECT s.*, u.name AS scanned_by_name FROM card_scan_log s
+    LEFT JOIN users u ON u.id=s.scanned_by WHERE s.card_id=? ORDER BY s.id DESC LIMIT 20`).all(card.id);
+  res.json({ ok: true, card: view });
+});
+// QR الكارت: يفتح رابط التحقق من الكارت (/?card=GAD-C-XXXX)
+app.get("/api/cards/:id/qr", auth, (req, res) => {
+  const card = db.prepare("SELECT * FROM cards WHERE id=?").get(req.params.id);
+  if (!card) return res.status(404).json({ ok: false, error: "الكارت غير موجود" });
+  const u = req.user;
+  if (u.role !== "admin" && card.plumber_id !== u.id)
+    return res.status(403).json({ ok: false, error: "الكارت ليس ملكك" });
+  const base = `${req.protocol}://${req.get("host")}`;
+  const url = `${base}/?card=${encodeURIComponent(card.card_id)}`;
+  QRCode.toDataURL(url, { width: 240, margin: 1 }).then(dataUrl => {
+    res.json({ ok: true, code: card.card_id, url, qr: dataUrl });
+  }).catch(() => res.status(500).json({ ok: false, error: "تعذر إنشاء QR" }));
+});
+// سجل صرف الكارت — إيصالات الصرف الكاملة (الكود، السباك، المؤكد، الفرع، المبلغ، النقاط)
+app.get("/api/cards/:id/history", auth, (req, res) => {
+  const card = db.prepare("SELECT * FROM cards WHERE id=?").get(req.params.id);
+  if (!card) return res.status(404).json({ ok: false, error: "الكارت غير موجود" });
+  const u = req.user;
+  if (u.role !== "admin" && u.role !== "merchant" && u.role !== "distributor" && card.plumber_id !== u.id)
+    return res.status(403).json({ ok: false, error: "لا تملك صلاحية عرض سجل الصرف" });
+  res.json({ ok: true, redemptions: redemptionRows("r.card_id=?", [card.id]) });
+});
+// سجل الصرف العام — الأدمن يرى الكل، الفني يرى صرفه، التاجر/الموزع يرى ما أكده هو
+app.get("/api/redemptions", auth, (req, res) => {
+  const u = req.user;
+  const { plumberId, cardId } = req.query || {};
+  if (u.role === "admin") {
+    if (cardId) return res.json({ ok: true, redemptions: redemptionRows("r.card_id=?", [Number(cardId)]) });
+    if (plumberId) return res.json({ ok: true, redemptions: redemptionRows("r.plumber_id=?", [Number(plumberId)]) });
+    return res.json({ ok: true, redemptions: redemptionRows("1=1", []) });
+  }
+  if (u.role === "technician") return res.json({ ok: true, redemptions: redemptionRows("r.plumber_id=?", [u.id]) });
+  if (u.role === "merchant" || u.role === "distributor")
+    return res.json({ ok: true, redemptions: redemptionRows("r.confirmed_by=?", [u.id]) });
+  return res.status(403).json({ ok: false, error: "لا تملك صلاحية عرض سجل الصرف" });
+});
+// تجميد كارت ضائع/مسروق (الأدمن فقط) — لا يمكن شحنه أو صرفه حتى إلغاء التجميد
+app.post("/api/cards/:id/freeze", auth, requireRole("admin"), (req, res) => {
+  const card = db.prepare("SELECT * FROM cards WHERE id=?").get(req.params.id);
+  if (!card) return res.status(404).json({ ok: false, error: "الكارت غير موجود" });
+  if (card.status === "frozen") return res.status(400).json({ ok: false, error: "الكارت مجمد بالفعل" });
+  db.prepare("UPDATE cards SET status='frozen' WHERE id=?").run(card.id);
+  const plumber = cardPlumber(card);
+  logTx(req.user.id, "card_freeze", 0, `تجميد كارت ${card.card_id} للفني ${plumber ? plumber.name : ""} — لا يمكن شحنه أو صرفه حتى إلغاء التجميد`, card.id);
+  if (plumber) notify(plumber.id, "كارتك اتجمد 🧊", `الأدمن جمد كارتك ${card.card_id} — لو الكارت ضاع أو اتسرق، تواصل مع الإدارة`, "card", card.id);
+  res.json({ ok: true, card: cardView(db.prepare("SELECT * FROM cards WHERE id=?").get(card.id)) });
+});
+// إلغاء تجميد كارت — يرجع مفتوحًا لو فيه رصيد، أو مقفولًا لو مفيش
+app.post("/api/cards/:id/unfreeze", auth, requireRole("admin"), (req, res) => {
+  const card = db.prepare("SELECT * FROM cards WHERE id=?").get(req.params.id);
+  if (!card) return res.status(404).json({ ok: false, error: "الكارت غير موجود" });
+  if (card.status !== "frozen") return res.status(400).json({ ok: false, error: "الكارت غير مجمد" });
+  const active = cardActiveCoupon(card);
+  const status = active ? "unlocked" : "locked";
+  db.prepare("UPDATE cards SET status=? WHERE id=?").run(status, card.id);
+  const plumber = cardPlumber(card);
+  logTx(req.user.id, "card_unfreeze", 0, `إلغاء تجميد كارت ${card.card_id} — الحالة الآن: ${status === "unlocked" ? "مفتوح (فيه رصيد)" : "مقفول"}`, card.id);
+  if (plumber) notify(plumber.id, "كارتك اتفك تجميده ✅", `الأدمن فك تجميد كارتك ${card.card_id}`, "card", card.id);
+  res.json({ ok: true, card: cardView(db.prepare("SELECT * FROM cards WHERE id=?").get(card.id)) });
 });
 
 // ---------------------------------------------------------------------------
