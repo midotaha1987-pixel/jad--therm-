@@ -88,7 +88,7 @@ function delayBonus(issuedAt, now = new Date()) {
   const pct = (table) => { for (const [d, p] of table) if (days >= d) return p; return 0; };
   return { days, valuePct: pct(DELAY_BONUS.value), pointsPct: pct(DELAY_BONUS.points) };
 }
-const PRICE_DISCOUNT = { ppr: 0.20, white: 0.18, gasket: 0, other: 0 };
+const PRICE_DISCOUNT = { ppr: 0.20, white: 0.18, gasket: 0.18, other: 0 };
 const PIPE_LENGTH_M = { ppr: 4, white: 6, gasket: 3 }; // meters per pipe
 const COMPANY = {
   name: "جاد ثيرم",
