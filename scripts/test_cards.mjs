@@ -241,12 +241,12 @@ let card2, coupon2;
 // 14) الفئات الثابتة — شغل فوق 500 يتقسم: 500 على الكارت + فئة الباقي ورقي؛ والأدمن يقدر يختار الفئات
 {
   const cat2 = await req("GET", "/api/catalog?section=ppr&q=ماسورة", rep.token);
-  const pipe50 = (cat2.items || []).find(i => i.labor_key === "pipe_50");
-  check("صنف ماسورة 50 (أجرة 50ج/م) موجود", !!pipe50, JSON.stringify(cat2).slice(0, 200));
-  // الكمية بالمتر في الـAPI: 12 متر × 50 ج = 600 ج أجرة
-  const pv = await req("POST", "/api/plumber-jobs/preview", rep.token, { items: [{ catalogId: pipe50.id, qty: 12 }] });
-  check("أجرة 12 متر ماسورة 50 = 600 ج", pv.ok === true && pv.laborTotal === 600, JSON.stringify(pv).slice(0, 200));
-  const j = await req("POST", "/api/plumber-jobs", rep.token, { technicianId: reda.id, items: [{ catalogId: pipe50.id, qty: 12 }] });
+  const pipe50 = (cat2.items || []).find(i => i.labor_key === "pipe_50" && i.price === 177); // ضغط 20 بار (وليس 16 بار بسعر 172)
+  check("صنف ماسورة 50 (أجرة 6% من المدفوع) موجود", !!pipe50, JSON.stringify(cat2).slice(0, 200));
+  // الكمية بالمتر في الـAPI: 60 متر × 177 ج × 0.8 × 6% = 509.76 ج أجرة
+  const pv = await req("POST", "/api/plumber-jobs/preview", rep.token, { items: [{ catalogId: pipe50.id, qty: 60 }] });
+  check("أجرة 60 متر ماسورة 50 = 509.76 ج", pv.ok === true && pv.laborTotal === 509.76, JSON.stringify(pv).slice(0, 200));
+  const j = await req("POST", "/api/plumber-jobs", rep.token, { technicianId: reda.id, items: [{ catalogId: pipe50.id, qty: 60 }] });
   check("حفظ شغل كبير لرضا", j.ok === true, JSON.stringify(j).slice(0, 200));
   const rqList = await req("GET", "/api/coupon-requests", admin.token);
   const rq = (rqList.requests || []).find(x => x.id === j.couponRequest.id);

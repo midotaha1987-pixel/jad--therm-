@@ -543,7 +543,7 @@ async function vCalc() {
   const techs = await api("GET", "/api/users").catch(() => ({ users: [] }));
   const techList = (techs.users || []).filter(u => u.role === "technician");
   return `<div class="card"><h2>🧮 حساب السباك (للمندوب فقط)</h2>
-    <p class="muted">المواسير بالمتر — القطع بالقطعة — الأبيض والجوان 5% بعد خصم 18% — المعزول بنسبة اللستة أو +10% — الكرنك = قطعة لحام 4/3 (1.5 ج)</p>
+    <p class="muted">المواسير 6% من المدفوع — القطع 18.5% من المدفوع — الصرف والجوان 6% — المعزول بنسبة اللستة أو +10% — الخصم: بولي 20%، أبيض/جوان 18% — المدفوع = سعر اللستة بعد الخصم</p>
     <div class="searchbox"><input id="calcSearch" placeholder="ابحث في اللستة: كوع 4/3، ماسورة 25..."><button class="btn" onclick="calcSearch()">بحث</button></div>
     <div class="row mt" id="calcGroups">
       <button class="btn small" data-sec="ppr" onclick="calcGroup('ppr')">🟢 البولي (لحام)</button>
@@ -572,17 +572,10 @@ async function vCalc() {
   </div>
   <div class="card"><h3>جدول المصنعية المعتمد</h3><table>
     <tr><th>البند</th><th>الأجرة</th></tr>
-    <tr><td>ماسورة 4/3 (25مم)</td><td>16 ج / متر</td></tr>
-    <tr><td>ماسورة لحام بوصة (32مم)</td><td>30 ج / متر</td></tr>
-    <tr><td>ماسورة لحام 1.5 (50مم)</td><td>50 ج / متر</td></tr>
-    <tr><td>قطعة لحام 4/3</td><td>1.5 ج</td></tr>
-    <tr><td>قطعة بسن</td><td>9.5 ج</td></tr>
-    <tr><td>قطعة لحام البوصة</td><td>2.25 ج</td></tr>
-    <tr><td>قطعة لحام 1.5</td><td>2.70 ج</td></tr>
-    <tr><td>أي قطعة لحام 2 بوصة (63مم)</td><td>15 ج</td></tr>
-    <tr><td>محبس دفن</td><td>55 ج</td></tr>
-    <tr><td>كرنك قصير / طويل 4/3</td><td>1.5 ج (كقطعة لحام 4/3)</td></tr>
-    <tr><td>أبيض / جوان</td><td>سعر اللستة × 0.82 × 5%</td></tr>
+    <tr><td>مواسير بولي (أي مقاس) — بالمتر</td><td>6% من المدفوع (بعد خصم 20%)</td></tr>
+    <tr><td>قطع بولي (لحام / بسن / محبس دفن / كرنك) — بالقطعة</td><td>18.5% من المدفوع (بعد خصم 20%)</td></tr>
+    <tr><td>أبيض / جوان (مواسير وقطع — الصرف)</td><td>6% من المدفوع (بعد خصم 18%)</td></tr>
+    <tr><td>لوازم عامة (غراء / شحم / عازل)</td><td>بلا أجرة</td></tr>
     <tr><td>معزول</td><td>نسبة المعزول/الأخضر من اللستة أو +10%</td></tr>
     <tr><td>النقاط</td><td>25% من الأجرة — المواسير 1.5% فقط — النقطة = 1 ج</td></tr>
   </table></div>`;

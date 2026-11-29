@@ -25,12 +25,13 @@ db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
 // ---------------------------------------------------------------------------
 // Business constants (from Rony / Jad price list 2026)
 // ---------------------------------------------------------------------------
-const LABOR = {
-  pipe_25: 16, pipe_32: 30, pipe_50: 50,       // EGP per meter
-  fit_weld_25: 1.5, fit_weld_32: 2.25, fit_weld_50: 2.7, fit_weld_63: 15,
-  fit_thread: 9.5, valve_concealed: 55, crank: 1.5,
-};
-const PERCENT_RULE = { discount: 0.18, rate: 0.05 }; // white/gasket: price x0.82 x0.05
+// أجرة السباك — النسب النهائية المعتمدة من روني (2026-11-29):
+// المواسير 6%، الصرف والجوان 6%، القطع 18.5% — كلها من المدفوع
+// (سعر اللستة بعد خصم القسم: البولي 20%، الأبيض/الجوان 18%).
+// التصنيف حسب القسم والنوع (section/kind) لأن labor_key ناقص في الكتالوج:
+// 122 صنفًا laborKey=none كانوا بأجرة صفر، وpercent تشمل مواسير وقطعًا معًا.
+const WAGE_RATE = { pipe: 0.06, fitting: 0.185, drain: 0.06 }; // مواسير / قطع / صرف وجوان
+const WAGE_DISCOUNT = { ppr: 0.20, white: 0.18, gasket: 0.18, other: 0 }; // خصم القسم لحساب المدفوع
 const INSULATED_FALLBACK = 1.10;                    // +10% when no list ratio
 const POINTS = { normal: 0.25, pipe: 0.015 };       // 25% / pipes 1.5%
 // كتالوج الهدايا — قيم النقاط النهائية المعتمدة من روني (2026-11-18)؛
@@ -333,11 +334,19 @@ newUser("للتجربة", "للتجربة", "merchant", "123456");
 // ---------------------------------------------------------------------------
 function laborForItem(item, qty) {
   // qty: meters for pipes, pieces for fittings
-  let base = 0;
-  const k = item.labor_key;
-  if (LABOR[k] !== undefined) base = LABOR[k] * qty;
-  else if (k === "percent") base = item.price * (1 - PERCENT_RULE.discount) * PERCENT_RULE.rate * qty;
-  else base = 0;
+  // الأجرة = سعر اللستة × (1 - خصم القسم) × النسبة — النسبة حسب التصنيف:
+  // - الأبيض والجوان (صرف): 6% لأي بند (مواسير أو قطع)
+  // - البولي: المواسير 6%، القطع (لحام/بسن/محبس/كرنك) 18.5%
+  // - لوازم عامة (غراء/شحم/عازل): بلا أجرة
+  const sec = item.section;
+  const kind = item.kind;
+  let rate = 0;
+  if (sec === "white" || sec === "gasket") rate = WAGE_RATE.drain;
+  else if (kind === "pipe") rate = WAGE_RATE.pipe;
+  else if (kind === "fitting" || kind === "valve" || kind === "crank") rate = WAGE_RATE.fitting;
+  else rate = 0;
+  const disc = WAGE_DISCOUNT[sec] ?? 0;
+  const base = item.price * (1 - disc) * rate * qty;
   let mult = 1, multNote = "";
   if (item.insulated) {
     if (item.green_price && item.green_price > 0) {
