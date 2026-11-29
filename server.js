@@ -50,6 +50,32 @@ const GIFTS = [
   { key: "umrah", name: "رحلة العمرة", points: 38182, icon: "mosque" },
   { key: "motorcycle", name: "موتوسيكل فيجوري VLR 200 CBF موديل 2026", points: 40909, icon: "motorcycle" },
 ];
+// مضاعفة الهدايا الكبيرة — روني 2026-11-29 «تمام كدا ثبت الدنيا»:
+// بعد ما إجمالي مسحوبات السباك (قيمة البضاعة بعد خصم القسم: بولى 20%، أبيض/جوان 18%)
+// يوصل 500,000 ج، الهدايا الكبيرة (هيلتي/عمرة/موتوسيكل) بنص النقط عند الاستبدال —
+// النقطة بتتحسب باتنين. الهدايا الصغيرة بنقطها الكاملة دائمًا.
+// العتبة تراكمية مدى الحياة، ودائمة بعد تجاوزها؛ سعر الهدية المعلن لا يتغير.
+const MILESTONE_WITHDRAWALS = 500000;
+const BIG_GIFTS = new Set(["hilti", "umrah", "motorcycle"]);
+function cumulativeWithdrawals(techId) {
+  // إجمالي قيمة البضاعة بعد خصم القسم من كل شغل السباك المسجل
+  let total = 0;
+  for (const j of db.prepare("SELECT items_json FROM plumber_jobs WHERE technician_id=?").all(techId)) {
+    try {
+      for (const l of JSON.parse(j.items_json)) {
+        const disc = WAGE_DISCOUNT[l.section] ?? 0;
+        total += Number(l.price || 0) * Number(l.qty || 0) * (1 - disc);
+      }
+    } catch { /* سطر تالف — يُتجاهل */ }
+  }
+  return round2(total);
+}
+function giftEffectiveCost(userId, gift) {
+  // التكلفة الفعلية عند الاستبدال: نص النقط للهدايا الكبيرة بعد عتبة الـ500,000، وإلا السعر المعلن
+  if (BIG_GIFTS.has(gift.key) && cumulativeWithdrawals(userId) >= MILESTONE_WITHDRAWALS)
+    return Math.ceil(gift.points / 2); // تقريب النصف لأعلى: 40909 ← 20455
+  return gift.points;
+}
 // زيادة التأخير عند صرف الكوبون — متدرجة حسب المدة من الإصدار لحد الصرف (Rony 2026-11-17)
 // قيمة الكوبون: شهر +5%، 3 شهور +10%، 6 شهور +15%، 9 شهور +20%، 12 شهر +25% (حد أقصى)
 // النقاط: شهر +3%، 3 شهور +6%، 6 شهور +9%، 9 شهور +12%، 12 شهر +15% (حد أقصى)
@@ -1174,14 +1200,19 @@ app.post("/api/cards/:id/unfreeze", auth, requireRole("admin"), (req, res) => {
 });
 
 // ---------------------------------------------------------------------------
-// API: كتالوج الهدايا (هدايا بالنقاط — 1 نقطة = 1 ج، النقاط 25% من أجرة السباك)
+// API: كتالوج الهدايا (هدايا بالنقاط — 1 نقطة = 1.10 ج، النقاط 25% من أجرة السباك)
 // النقاط لا تُخصم عند الطلب، بل عند اعتماد الأدمن فقط — والخصم يُعاد فحصه وقتها.
+// مضاعفة الهدايا الكبيرة: بعد 500,000 ج مسحوبات تراكمية، هيلتي/عمرة/موتوسيكل بنص النقط.
 // ---------------------------------------------------------------------------
 app.get("/api/gifts", auth, (req, res) => {
   const u = req.user;
   const me = db.prepare("SELECT points FROM users WHERE id=?").get(u.id);
   const myRequests = db.prepare("SELECT * FROM gift_requests WHERE user_id=? ORDER BY id DESC LIMIT 50").all(u.id);
-  const out = { ok: true, gifts: GIFTS, myPoints: me ? Number(me.points || 0) : 0, myRequests };
+  const cum = cumulativeWithdrawals(u.id);
+  const out = { ok: true,
+    gifts: GIFTS.map(g => ({ ...g, effective_points: giftEffectiveCost(u.id, g) })),
+    milestone: { threshold: MILESTONE_WITHDRAWALS, cumulative: cum, reached: cum >= MILESTONE_WITHDRAWALS },
+    myPoints: me ? Number(me.points || 0) : 0, myRequests };
   if (u.role === "admin") {
     out.allRequests = db.prepare(`SELECT g.*, u.name AS user_name, u.username AS user_username,
       d.name AS decided_name FROM gift_requests g
@@ -1194,20 +1225,21 @@ app.post("/api/gifts/request", auth, requireRole("technician"), (req, res) => {
   const { giftKey } = req.body || {};
   const gift = GIFTS.find(g => g.key === giftKey);
   if (!gift) return res.status(400).json({ ok: false, error: "الهدية غير موجودة" });
+  const cost = giftEffectiveCost(req.user.id, gift); // التكلفة الفعلية (نص النقط للكبيرة بعد الـ500,000)
   const me = db.prepare("SELECT points FROM users WHERE id=?").get(req.user.id);
   const have = Number(me.points || 0);
-  if (have < gift.points)
-    return res.status(400).json({ ok: false, error: `نقاطك غير كافية — تحتاج ${gift.points} نقطة ولديك ${have} نقطة` });
+  if (have < cost)
+    return res.status(400).json({ ok: false, error: `نقاطك غير كافية — تحتاج ${cost} نقطة ولديك ${have} نقطة` });
   const dup = db.prepare("SELECT id FROM gift_requests WHERE user_id=? AND gift_key=? AND status='pending'")
     .get(req.user.id, gift.key);
   if (dup) return res.status(400).json({ ok: false, error: "لديك طلب معلق لنفس الهدية بالفعل" });
   const r = db.prepare("INSERT INTO gift_requests (user_id,gift_key,gift_name,points_cost) VALUES (?,?,?,?)")
-    .run(req.user.id, gift.key, gift.name, gift.points);
-  logTx(req.user.id, "gift_request", gift.points,
-    `طلب هدية #${r.lastInsertRowid} — ${gift.name} مقابل ${gift.points} نقطة`, r.lastInsertRowid);
+    .run(req.user.id, gift.key, gift.name, cost);
+  logTx(req.user.id, "gift_request", cost,
+    `طلب هدية #${r.lastInsertRowid} — ${gift.name} مقابل ${cost} نقطة`, r.lastInsertRowid);
   for (const a of db.prepare("SELECT id FROM users WHERE role='admin'").all())
-    notify(a.id, "طلب هدية جديد 🎁", `الفني ${req.user.name} طلب هدية «${gift.name}» مقابل ${gift.points} نقطة`, "gift", r.lastInsertRowid);
-  res.json({ ok: true, request: { id: r.lastInsertRowid, gift_key: gift.key, gift_name: gift.name, points_cost: gift.points, status: "pending" } });
+    notify(a.id, "طلب هدية جديد 🎁", `الفني ${req.user.name} طلب هدية «${gift.name}» مقابل ${cost} نقطة`, "gift", r.lastInsertRowid);
+  res.json({ ok: true, request: { id: r.lastInsertRowid, gift_key: gift.key, gift_name: gift.name, points_cost: cost, status: "pending" } });
 });
 app.post("/api/gifts/:id/approve", auth, requireRole("admin"), (req, res) => {
   const rq = db.prepare("SELECT * FROM gift_requests WHERE id=?").get(req.params.id);
@@ -1215,22 +1247,25 @@ app.post("/api/gifts/:id/approve", auth, requireRole("admin"), (req, res) => {
   if (rq.status !== "pending") return res.status(400).json({ ok: false, error: "الطلب تم البت فيه بالفعل" });
   const tech = db.prepare("SELECT * FROM users WHERE id=?").get(rq.user_id);
   if (!tech) return res.status(400).json({ ok: false, error: "الفني غير موجود" });
+  // التكلفة الفعلية تُعاد حسابها وقت الاعتماد (قد يكون السباك عبر عتبة الـ500,000 بعد الطلب)
+  const gift = GIFTS.find(g => g.key === rq.gift_key);
+  const cost = gift ? giftEffectiveCost(tech.id, gift) : rq.points_cost;
   const have = Number(tech.points || 0);
-  if (have < rq.points_cost)
-    return res.status(400).json({ ok: false, error: `نقاط الفني غير كافية — لديه ${have} نقطة والهدية تحتاج ${rq.points_cost} نقطة` });
+  if (have < cost)
+    return res.status(400).json({ ok: false, error: `نقاط الفني غير كافية — لديه ${have} نقطة والهدية تحتاج ${cost} نقطة` });
   db.exec("BEGIN");
   try {
-    db.prepare("UPDATE users SET points = points - ? WHERE id=?").run(rq.points_cost, tech.id);
+    db.prepare("UPDATE users SET points = points - ? WHERE id=?").run(cost, tech.id);
     db.prepare("INSERT INTO points_ledger (user_id,points,reason,job_id) VALUES (?,?,?,?)")
-      .run(tech.id, -rq.points_cost, `استبدال هدية «${rq.gift_name}» (طلب #${rq.id})`, null);
-    db.prepare("UPDATE gift_requests SET status='approved', decided_by=?, decided_at=datetime('now') WHERE id=?")
-      .run(req.user.id, rq.id);
-    logTx(tech.id, "gift_redeem", -rq.points_cost,
-      `استبدال هدية «${rq.gift_name}» — خصم ${rq.points_cost} نقطة (طلب #${rq.id})`, rq.id);
-    logTx(req.user.id, "gift_approve", rq.points_cost,
-      `اعتماد طلب هدية #${rq.id} — «${rq.gift_name}» للفني ${tech.name} — خصم ${rq.points_cost} نقطة`, rq.id);
+      .run(tech.id, -cost, `استبدال هدية «${rq.gift_name}» (طلب #${rq.id})`, null);
+    db.prepare("UPDATE gift_requests SET status='approved', points_cost=?, decided_by=?, decided_at=datetime('now') WHERE id=?")
+      .run(cost, req.user.id, rq.id);
+    logTx(tech.id, "gift_redeem", -cost,
+      `استبدال هدية «${rq.gift_name}» — خصم ${cost} نقطة (طلب #${rq.id})`, rq.id);
+    logTx(req.user.id, "gift_approve", cost,
+      `اعتماد طلب هدية #${rq.id} — «${rq.gift_name}» للفني ${tech.name} — خصم ${cost} نقطة`, rq.id);
     notify(tech.id, "تم اعتماد هديتك 🎁",
-      `الأدمن اعتمد طلب هدية «${rq.gift_name}» وتم خصم ${rq.points_cost} نقطة من رصيدك — مبروك!`, "gift", rq.id);
+      `الأدمن اعتمد طلب هدية «${rq.gift_name}» وتم خصم ${cost} نقطة من رصيدك — مبروك!`, "gift", rq.id);
     db.exec("COMMIT");
   } catch (e) { db.exec("ROLLBACK"); throw e; }
   res.json({ ok: true });
