@@ -722,6 +722,44 @@ function couponCode() {
   } while (db.prepare("SELECT 1 FROM coupons WHERE code=?").get(code));
   return code;
 }
+// كوبونات ورقية بأرقام تسلسلية (روني 2026-11-30 «خليهم 30 من كل فئة»):
+// 180 كوبون — 30 من كل فئة (200/300/500) × سلسلتين (أبيض/جوان W، بولي PPR P).
+// الصيغة: GAD-W-200-0001 … GAD-W-500-0030 / GAD-P-200-0001 … GAD-P-500-0030.
+// تُنشأ مرة واحدة عند التشغيل إن لم تكن موجودة (idempotent)؛ المالك = الأدمن،
+// الحالة 'available' حتى تُرسل لسباك أو تُصرف. القيمة الاسمية الإجمالية 60,000 ج.
+const SERIAL_CODE_RE = /^GAD-[WP]-[235]00-\d{4}$/;
+const SERIAL_COUPON_SERIES = [
+  { prefix: "W", section: "white", product: "كوبون أبيض/جوان" },
+  { prefix: "P", section: "ppr", product: "كوبون بولي PPR" },
+];
+function serialCouponList() {
+  const out = [];
+  for (const s of SERIAL_COUPON_SERIES)
+    for (const tier of TIERS)
+      for (let n = 1; n <= 30; n++)
+        out.push({ code: `GAD-${s.prefix}-${tier}-${String(n).padStart(4, "0")}`, value: tier, section: s.section, product: `${s.product} ${tier}` });
+  return out;
+}
+function seedSerialCoupons() {
+  const admin = db.prepare("SELECT id FROM users WHERE username='admin'").get();
+  if (!admin) return 0;
+  const exists = db.prepare("SELECT 1 FROM coupons WHERE code=?");
+  const ins = db.prepare("INSERT INTO coupons (code,value,remaining_value,product,owner_id,created_by,section) VALUES (?,?,?,?,?,?,?)");
+  const list = serialCouponList();
+  let created = 0, createdValue = 0;
+  db.exec("BEGIN");
+  try {
+    for (const c of list) {
+      if (!exists.get(c.code)) { ins.run(c.code, c.value, c.value, c.product, admin.id, admin.id, c.section); created++; createdValue += c.value; }
+    }
+    db.exec("COMMIT");
+  } catch (e) { db.exec("ROLLBACK"); throw e; }
+  if (created > 0)
+    logTx(admin.id, "coupon_create", createdValue, `إنشاء ${created} كوبون تسلسلي (GAD-W/GAD-P 0001–0030 × فئات 200/300/500) — قيمة اسمية ${createdValue} ج`, null);
+  console.log(`Serial coupons seed: ${created} created (${list.length - created} already present)`);
+  return created;
+}
+seedSerialCoupons();
 app.get("/api/coupons", auth, (req, res) => {
   const u = req.user;
   let rows;
@@ -754,14 +792,37 @@ app.get("/api/coupons/by-code/:code", auth, (req, res) => {
   res.json({ ok: true, coupon: { ...c, tier: tierOf(c.value) }, remaining: c.remaining_value != null ? Number(c.remaining_value) : Number(c.value), bonus });
 });
 app.post("/api/coupons", auth, requireRole("admin"), (req, res) => {
-  const { value, product } = req.body || {};
+  const { value, product, code, section } = req.body || {};
   const v = Number(value);
   if (!v || v <= 0) return res.status(400).json({ ok: false, error: "قيمة الكوبون غير صحيحة" });
-  const code = couponCode();
-  const r = db.prepare("INSERT INTO coupons (code,value,remaining_value,product,owner_id,created_by) VALUES (?,?,?,?,?,?)")
-    .run(code, v, v, String(product || ""), req.user.id, req.user.id);
-  logTx(req.user.id, "coupon_create", v, `إنشاء كوبون ${code} بقيمة ${v} ج`, r.lastInsertRowid);
-  res.json({ ok: true, coupon: { id: r.lastInsertRowid, code, value: v, product: product || "", owner_id: req.user.id, status: "available" } });
+  // كود تسلسلي اختياري (GAD-W-200-0001 …): فئته لازم تطابق القيمة، وحرف
+  // السلسلة يحدد القسم (W → white، P → ppr)؛ بدونه يبقى السلوك القديم
+  // (كود JT عشوائي، بلا قسم) كما هو.
+  let serial = null, sec = null;
+  if (code != null && String(code).trim() !== "") {
+    serial = String(code).trim();
+    if (!SERIAL_CODE_RE.test(serial))
+      return res.status(400).json({ ok: false, error: "كود الكوبون التسلسلي غير صحيح — الصيغة GAD-W-200-0001 أو GAD-P-500-0030" });
+    const tierInCode = Number(serial.split("-")[2]);
+    if (tierInCode !== v)
+      return res.status(400).json({ ok: false, error: `فئة الكود (${tierInCode} ج) لا تطابق قيمة الكوبون (${v} ج)` });
+    if (db.prepare("SELECT 1 FROM coupons WHERE code=?").get(serial))
+      return res.status(400).json({ ok: false, error: "كود الكوبون موجود بالفعل" });
+    sec = serial.split("-")[1] === "W" ? "white" : "ppr";
+  }
+  if (section != null && String(section).trim() !== "") {
+    const s = String(section).trim();
+    if (s !== "ppr" && s !== "white")
+      return res.status(400).json({ ok: false, error: "القسم المسموح: ppr أو white فقط" });
+    if (serial && ((serial.split("-")[1] === "W") !== (s === "white")))
+      return res.status(400).json({ ok: false, error: "قسم الكوبون لا يطابق حرف السلسلة في الكود" });
+    sec = s;
+  }
+  const finalCode = serial || couponCode();
+  const r = db.prepare("INSERT INTO coupons (code,value,remaining_value,product,owner_id,created_by,section) VALUES (?,?,?,?,?,?,?)")
+    .run(finalCode, v, v, String(product || ""), req.user.id, req.user.id, sec);
+  logTx(req.user.id, "coupon_create", v, `إنشاء كوبون ${finalCode} بقيمة ${v} ج`, r.lastInsertRowid);
+  res.json({ ok: true, coupon: { id: r.lastInsertRowid, code: finalCode, value: v, product: product || "", owner_id: req.user.id, status: "available", section: sec } });
 });
 app.post("/api/coupons/:id/send", auth, (req, res) => {
   const c = db.prepare("SELECT * FROM coupons WHERE id=?").get(req.params.id);
