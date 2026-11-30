@@ -684,6 +684,8 @@ function giftIcon(icon) {
   if (icon === "motorcycle") return s + `<circle cx="5.5" cy="17" r="3"/><circle cx="18.5" cy="17" r="3"/><path d="M5.5 17 8.5 9.5H12l3 7.5"/><path d="M12 9.5 14 6.5h2.5"/><path d="M15.5 9.5 18.5 17"/>` + e;
   // beach — رحلة الغردقة (شمس + موج)
   if (icon === "beach") return s + `<circle cx="17" cy="5.5" r="2.5"/><path d="M17 1.5v1M17 8.5v1M13 5.5h1M20 5.5h1"/><path d="M2.5 15.5c2-1.6 4-1.6 6 0s4 1.6 6 0 4-1.6 6 0"/><path d="M2.5 20c2-1.6 4-1.6 6 0s4 1.6 6 0 4-1.6 6 0"/>` + e;
+  // card — كروت شخصية للسباك (كارت + سطور)
+  if (icon === "card") return s + `<rect x="2.5" y="5" width="19" height="14" rx="2"/><path d="M2.5 9.5h19"/><circle cx="6.5" cy="14.5" r="1.6"/><path d="M11 13.5h7M11 16.5h4.5"/>` + e;
   // mosque — رحلة العمرة
   return s + `<path d="M12 2.5c1.9 1.9 3.8 3.4 3.8 5.7H8.2c0-2.3 1.9-3.8 3.8-5.7z"/><path d="M12 2.5V1.8"/><path d="M3.5 21v-7.5h17V21"/><path d="M5.5 13.5V9.8M18.5 13.5V9.8"/><path d="M8.2 16.5h7.6"/>` + e;
 }

@@ -1,0 +1,125 @@
+// اختبار هدية كروت السباك الشخصية — روني 2026-11-30 «هنعمل عرض 380 ج»
+// ثم صحح «خلى الكروت دى على مسحوبات ب 25000 مضمنش لسا الاسعار والزيادات»:
+// العرض = 500 كارت على 25,000 ج مسحوبات ثابتة (هامش فوق الـ380 ج عشان زيادات الأسعار).
+// 25,000 ج × 16 نقطة/1,000 ج (الخلطة القياسية) = 400 نقطة (400 نقطة ≈ 440 ج بقاعدة 1.10).
+// كروت شخصية للسباك — 500 كارت، كوشيه 350 جرام، وجهين، سلوفان، باسم السباك وتليفونه.
+// هدية صغيرة: لا مضاعفة بعد عتبة الـ500,000 — سعرها 400 دائمًا، تحت العتبة وفوقها.
+// التشغيل (على قاعدة اختبار فقط — لا تستخدم قاعدة البيانات الحية):
+//   DB_PATH=/tmp/jadcards500/jadtherm.db PORT=3101 node server.js &
+//   BASE_URL=http://localhost:3101 DB_PATH=/tmp/jadcards500/jadtherm.db node scripts/test_business_cards.mjs
+import { DatabaseSync } from "node:sqlite";
+
+const BASE = process.env.BASE_URL || "http://localhost:3101";
+const DB_PATH = process.env.DB_PATH || "/tmp/jadcards500/jadtherm.db";
+const db = new DatabaseSync(DB_PATH);
+
+let passed = 0, failed = 0;
+function check(name, cond, extra = "") {
+  if (cond) { passed++; console.log(`  ✅ ${name}`); }
+  else { failed++; console.log(`  ❌ ${name} ${extra}`); }
+}
+async function req(method, path, token, body) {
+  const r = await fetch(BASE + path, {
+    method,
+    headers: { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const j = await r.json().catch(() => ({}));
+  return { status: r.status, ...j };
+}
+async function login(username, password) {
+  const r = await req("POST", "/api/auth/login", null, { username, password });
+  if (!r.ok) throw new Error(`login failed for ${username}: ${JSON.stringify(r)}`);
+  return { token: r.token, user: r.user };
+}
+const approx = (a, b) => Math.abs(a - b) < 0.01;
+const balance = (id) => Number(db.prepare("SELECT points FROM users WHERE id=?").get(id).points || 0);
+const topUp = (id, pts) => db.prepare("UPDATE users SET points = points + ? WHERE id=?").run(pts, id);
+
+console.log("== هدية كروت السباك الشخصية — 500 كارت (400 نقطة، بلا مضاعفة) ==");
+console.log(`BASE=${BASE} DB=${DB_PATH}`);
+
+const admin = await login("admin", "admin123");
+const rep = await login("25253", "Gad sales2026");
+const reda = await login("reda_ramadan", "123456");
+const ahmed = await login("ahmed_elsayed", "123456");
+const users = await req("GET", "/api/users", admin.token);
+const redaU = users.users.find(u => u.username === "reda_ramadan");
+const ahmedU = users.users.find(u => u.username === "ahmed_elsayed");
+check("الفنيان موجودان", !!redaU && !!ahmedU);
+
+const catPpr = await req("GET", "/api/catalog?section=ppr", rep.token);
+const catWhite = await req("GET", "/api/catalog?section=white", rep.token);
+const find = (list, name, size) => (list.items || []).find(i => i.name === name && String(i.size) === size);
+const tee50 = find(catPpr, "تي لحام", "50");
+const pipe50 = find(catPpr, "مواسير أخضر ضغط 20 بار (سعر المتر)", "50");
+const whitePipe = find(catWhite, "مواسير مواصفات امريكي (سعر المتر)", "م1بوصة4مللي");
+async function addJob(techId, items) {
+  const r = await req("POST", "/api/plumber-jobs", rep.token, { technicianId: techId, items });
+  if (!r.ok) throw new Error(`job failed: ${JSON.stringify(r)}`);
+  return r.job;
+}
+async function requestGift(techToken, key) {
+  const r = await req("POST", "/api/gifts/request", techToken, { giftKey: key });
+  if (!r.ok) throw new Error(`gift request ${key} failed: ${JSON.stringify(r)}`);
+  return r.request;
+}
+async function approveGift(requestId) {
+  const r = await req("POST", `/api/gifts/${requestId}/approve`, admin.token, {});
+  if (!r.ok) throw new Error(`gift approve ${requestId} failed: ${JSON.stringify(r)}`);
+}
+
+// أ) تحت العتبة — رضا (مسحوبات صفر): الكروت بسعرها الكامل 400
+{
+  const g = await req("GET", "/api/gifts", reda.token);
+  const cards = (g.gifts || []).find(x => x.key === "business_cards_500");
+  check("رضا: الكروت موجودة في الكتالوج", !!cards, JSON.stringify((g.gifts || []).map(x => x.key)));
+  check("رضا: الكروت معلنة 400 نقطة", cards && cards.points === 400, cards && `points=${cards.points}`);
+  check("رضا: الكروت بسعرها الكامل 400 تحت العتبة", cards && cards.effective_points === 400, cards && `effective=${cards.effective_points}`);
+  check("رضا: العتبة لم تتحقق بعد", g.milestone && g.milestone.reached === false, JSON.stringify(g.milestone));
+  topUp(redaU.id, 1000);
+  const before = balance(redaU.id);
+  const rq = await requestGift(reda.token, "business_cards_500");
+  check("رضا: طلب الكروت بـ400 نقطة كاملة", rq.points_cost === 400, `cost=${rq.points_cost}`);
+  await approveGift(rq.id);
+  check("رضا: اعتماد الكروت خصم 400 بالظبط", approx(balance(redaU.id), before - 400), `before=${before} after=${balance(redaU.id)}`);
+  const row = db.prepare("SELECT points_cost FROM gift_requests WHERE user_id=? AND gift_key='business_cards_500' AND status='approved'").get(redaU.id);
+  check("سجل الكروت يظهر 400 المخصومة فعلًا", row && row.points_cost === 400, `cost=${row && row.points_cost}`);
+}
+
+// ب) فوق العتبة — أحمد: شغل بالخلطة القياسية = 600,884 ج مسحوبات (نفس شغل اختبار الرحلة)
+{
+  const before = balance(ahmedU.id);
+  const job = await addJob(ahmedU.id, [
+    { catalogId: tee50.id, qty: 2000 },
+    { catalogId: pipe50.id, qty: 1000 },
+    { catalogId: whitePipe.id, qty: 5100 },
+  ]);
+  check("أحمد: أجرة الشغل 61,053.04", approx(job.laborTotal, 61053.04), `labor=${job.laborTotal}`);
+  check("أحمد: نقاط الشغل 9,610.8", approx(job.points, 9610.8), `points=${job.points}`);
+  check("أحمد: النقاط اتضافت لرصيده", approx(balance(ahmedU.id), before + 9610.8), `balance=${balance(ahmedU.id)}`);
+  const g = await req("GET", "/api/gifts", ahmed.token);
+  check("أحمد: العتبة تحققت (600,884)", g.milestone && g.milestone.reached === true && approx(g.milestone.cumulative, 600884), JSON.stringify(g.milestone));
+  const eff = {};
+  for (const x of (g.gifts || [])) eff[x.key] = x.effective_points;
+  check("أحمد: الكروت لسه 400 فوق العتبة (بلا مضاعفة)", eff.business_cards_500 === 400, `effective=${eff.business_cards_500}`);
+  check("أحمد: الرحلة لسه بنص النقط 9,000", eff.trip_hurghada === 9000, `effective=${eff.trip_hurghada}`);
+  check("أحمد: هيلتي لسه بنص النقط 4,000", eff.hilti === 4000, `effective=${eff.hilti}`);
+  check("أحمد: مقص صغير لسه 123 (بلا مضاعفة)", eff.scissors_small === 123, `effective=${eff.scissors_small}`);
+  topUp(ahmedU.id, 50000);
+  const beforeT = balance(ahmedU.id);
+  const rq = await requestGift(ahmed.token, "business_cards_500");
+  check("أحمد: طلب الكروت بـ400 فوق العتبة", rq.points_cost === 400, `cost=${rq.points_cost}`);
+  await approveGift(rq.id);
+  check("أحمد: اعتماد الكروت خصم 400 بالظبط", approx(balance(ahmedU.id), beforeT - 400), `after=${balance(ahmedU.id)}`);
+}
+
+// ج) الحساب: 25,000 ج مسحوبات بالخلطة القياسية = 400 نقطة
+{
+  check("25,000 × 16/1,000 = 400 نقطة", 25000 * 16 / 1000 === 400);
+  check("400 نقطة × 62.5 = 25,000 ج مسحوبات", 400 * 62.5 === 25000);
+  check("400 نقطة ≈ 440 ج بقاعدة 1.10 (هامش فوق الـ380 ج)", Math.round(400 * 1.10) === 440);
+}
+
+console.log(`\nالنتيجة: ${passed} ناجح / ${failed} فاشل`);
+process.exit(failed ? 1 : 0);
