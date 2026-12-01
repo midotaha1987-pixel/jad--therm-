@@ -49,16 +49,16 @@ const POINTS = { normal: 0.25, pipe: 0.015 };       // 25% / pipes 1.5%
 // كارت باسم السباك وتليفونه (500 كارت، كوشيه 350 جرام، وجهين، سلوفان).
 // هدية صغيرة — لا مضاعفة بعد المايلستون.
 const GIFTS = [
-  { key: "scissors_small", name: "المقص البولي الصغير", points: 123, icon: "scissors" },
+  { key: "scissors_small", name: "المقص البولي الصغير", points: 120, icon: "scissors" },
   { key: "business_cards_500", name: "كروت شخصية للسباك — 500 كارت", points: 400, icon: "card" },
-  { key: "scissors_big", name: "المقص البولي الكبير", points: 409, icon: "scissors" },
-  { key: "tool_bag", name: "شنطة العدة", points: 909, icon: "bag" },
+  { key: "scissors_big", name: "المقص البولي الكبير", points: 400, icon: "scissors" },
+  { key: "tool_bag", name: "شنطة العدة", points: 900, icon: "bag" },
   { key: "welder_medium", name: "ماكينة لحام متوسطة", points: 1000, icon: "welder" },
   { key: "welder_big", name: "ماكينة لحام كبيرة", points: 2909, icon: "welder" },
   { key: "hilti", name: "هيلتي", points: 8000, icon: "drill" },
-  { key: "umrah", name: "رحلة العمرة", points: 38182, icon: "mosque" },
-  { key: "motorcycle", name: "موتوسيكل فيجوري VLR 200 CBF موديل 2026", points: 40909, icon: "motorcycle" },
-  { key: "trip_hurghada", name: "رحلة الغردقة — 5 أيام / 4 ليالي (فرد)", points: 18000, icon: "beach" },
+  { key: "umrah", name: "رحلة العمرة", points: 40000, icon: "mosque" },
+  { key: "motorcycle", name: "موتوسيكل فيجوري VLR 200 CBF موديل 2026", points: 44000, icon: "motorcycle" },
+  { key: "trip_hurghada", name: "رحلة الغردقة — 5 أيام / 4 ليالي (فرد)", points: 9000, icon: "beach" },
 ];
 // مضاعفة الهدايا الكبيرة — روني 2026-11-29 «تمام كدا ثبت الدنيا»:
 // بعد ما إجمالي مسحوبات السباك (قيمة البضاعة بعد خصم القسم: بولى 20%، أبيض/جوان 18%)
@@ -83,7 +83,7 @@ function cumulativeWithdrawals(techId) {
 function giftEffectiveCost(userId, gift) {
   // التكلفة الفعلية عند الاستبدال: نص النقط للهدايا الكبيرة بعد عتبة الـ500,000، وإلا السعر المعلن
   if (BIG_GIFTS.has(gift.key) && cumulativeWithdrawals(userId) >= MILESTONE_WITHDRAWALS)
-    return Math.ceil(gift.points / 2); // تقريب النصف لأعلى: 40909 ← 20455
+    return Math.ceil(gift.points / 2); // تقريب النصف لأعلى: 44000 ← 22000
   return gift.points;
 }
 // زيادة التأخير عند صرف الكوبون — متدرجة حسب المدة من الإصدار لحد الصرف (Rony 2026-11-17)

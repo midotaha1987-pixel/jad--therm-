@@ -76,7 +76,7 @@ async function rejectGift(requestId) {
   const hilti = (g.gifts || []).find(x => x.key === "hilti");
   const scissors = (g.gifts || []).find(x => x.key === "scissors_small");
   check("رضا: هيلتي بسعره الكامل 8000", hilti && hilti.effective_points === 8000, hilti && `effective=${hilti.effective_points}`);
-  check("رضا: مقص صغير 123", scissors && scissors.effective_points === 123, scissors && `effective=${scissors.effective_points}`);
+  check("رضا: مقص صغير 120", scissors && scissors.effective_points === 120, scissors && `effective=${scissors.effective_points}`);
   topUp(redaU.id, 20000);
   const before = balance(redaU.id);
   const rqH = await requestGift(reda.token, "hilti");
@@ -84,10 +84,10 @@ async function rejectGift(requestId) {
   await approveGift(rqH.id);
   check("رضا: اعتماد الهيلتي خصم 8000 بالظبط", approx(balance(redaU.id), before - 8000), `before=${before} after=${balance(redaU.id)}`);
   const rqS = await requestGift(reda.token, "scissors_small");
-  check("رضا: طلب مقص صغير بـ123", rqS.points_cost === 123, `cost=${rqS.points_cost}`);
+  check("رضا: طلب مقص صغير بـ120", rqS.points_cost === 120, `cost=${rqS.points_cost}`);
   const beforeS = balance(redaU.id);
   await approveGift(rqS.id);
-  check("رضا: اعتماد المقص خصم 123 بالظبط", approx(balance(redaU.id), beforeS - 123), `after=${balance(redaU.id)}`);
+  check("رضا: اعتماد المقص خصم 120 بالظبط", approx(balance(redaU.id), beforeS - 120), `after=${balance(redaU.id)}`);
 }
 
 // ب) فوق العتبة — أحمد: شغل 4000 متر ماسورة 50 = 566,400 ج مسحوبات
@@ -100,9 +100,9 @@ async function rejectGift(requestId) {
   const eff = {};
   for (const x of (g.gifts || [])) eff[x.key] = x.effective_points;
   check("أحمد: هيلتي بنص النقط 4000", eff.hilti === 4000, `effective=${eff.hilti}`);
-  check("أحمد: عمرة بنص النقط 19091", eff.umrah === 19091, `effective=${eff.umrah}`);
-  check("أحمد: موتوسيكل بنص النقط 20455", eff.motorcycle === 20455, `effective=${eff.motorcycle}`);
-  check("أحمد: مقص صغير لسه 123 (بلا مضاعفة)", eff.scissors_small === 123, `effective=${eff.scissors_small}`);
+  check("أحمد: عمرة بنص النقط 20000", eff.umrah === 20000, `effective=${eff.umrah}`);
+  check("أحمد: موتوسيكل بنص النقط 22000", eff.motorcycle === 22000, `effective=${eff.motorcycle}`);
+  check("أحمد: مقص صغير لسه 120 (بلا مضاعفة)", eff.scissors_small === 120, `effective=${eff.scissors_small}`);
   check("أحمد: لحام كبيرة لسه 2909 (بلا مضاعفة)", eff.welder_big === 2909, `effective=${eff.welder_big}`);
   topUp(ahmedU.id, 50000);
   let before = balance(ahmedU.id);
@@ -112,19 +112,19 @@ async function rejectGift(requestId) {
   check("أحمد: اعتماد الهيلتي خصم 4000 بالظبط", approx(balance(ahmedU.id), before - 4000), `after=${balance(ahmedU.id)}`);
   before = balance(ahmedU.id);
   const rqU = await requestGift(ahmed.token, "umrah");
-  check("أحمد: طلب عمرة بـ19091", rqU.points_cost === 19091, `cost=${rqU.points_cost}`);
+  check("أحمد: طلب عمرة بـ20000", rqU.points_cost === 20000, `cost=${rqU.points_cost}`);
   await approveGift(rqU.id);
-  check("أحمد: اعتماد العمرة خصم 19091 بالظبط", approx(balance(ahmedU.id), before - 19091), `after=${balance(ahmedU.id)}`);
+  check("أحمد: اعتماد العمرة خصم 20000 بالظبط", approx(balance(ahmedU.id), before - 20000), `after=${balance(ahmedU.id)}`);
   before = balance(ahmedU.id);
   const rqM = await requestGift(ahmed.token, "motorcycle");
-  check("أحمد: طلب موتوسيكل بـ20455", rqM.points_cost === 20455, `cost=${rqM.points_cost}`);
+  check("أحمد: طلب موتوسيكل بـ22000", rqM.points_cost === 22000, `cost=${rqM.points_cost}`);
   await approveGift(rqM.id);
-  check("أحمد: اعتماد الموتوسيكل خصم 20455 بالظبط", approx(balance(ahmedU.id), before - 20455), `after=${balance(ahmedU.id)}`);
+  check("أحمد: اعتماد الموتوسيكل خصم 22000 بالظبط", approx(balance(ahmedU.id), before - 22000), `after=${balance(ahmedU.id)}`);
   before = balance(ahmedU.id);
   const rqS = await requestGift(ahmed.token, "scissors_small");
-  check("أحمد: طلب مقص صغير بـ123 حتى فوق العتبة", rqS.points_cost === 123, `cost=${rqS.points_cost}`);
+  check("أحمد: طلب مقص صغير بـ120 حتى فوق العتبة", rqS.points_cost === 120, `cost=${rqS.points_cost}`);
   await approveGift(rqS.id);
-  check("أحمد: اعتماد المقص خصم 123 بالظبط", approx(balance(ahmedU.id), before - 123), `after=${balance(ahmedU.id)}`);
+  check("أحمد: اعتماد المقص خصم 120 بالظبط", approx(balance(ahmedU.id), before - 120), `after=${balance(ahmedU.id)}`);
   // سجل الاستبدال يظهر النقط المخصومة فعلًا
   const row = db.prepare("SELECT points_cost FROM gift_requests WHERE user_id=? AND gift_key='hilti' AND status='approved'").get(ahmedU.id);
   check("سجل الهيلتي يظهر 4000 المخصومة فعلًا", row && row.points_cost === 4000, `cost=${row && row.points_cost}`);

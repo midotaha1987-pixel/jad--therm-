@@ -103,9 +103,9 @@ async function approveGift(requestId) {
   const eff = {};
   for (const x of (g.gifts || [])) eff[x.key] = x.effective_points;
   check("أحمد: الكروت لسه 400 فوق العتبة (بلا مضاعفة)", eff.business_cards_500 === 400, `effective=${eff.business_cards_500}`);
-  check("أحمد: الرحلة لسه بنص النقط 9,000", eff.trip_hurghada === 9000, `effective=${eff.trip_hurghada}`);
+  check("أحمد: الرحلة لسه بنص النقط 4,500", eff.trip_hurghada === 4500, `effective=${eff.trip_hurghada}`);
   check("أحمد: هيلتي لسه بنص النقط 4,000", eff.hilti === 4000, `effective=${eff.hilti}`);
-  check("أحمد: مقص صغير لسه 123 (بلا مضاعفة)", eff.scissors_small === 123, `effective=${eff.scissors_small}`);
+  check("أحمد: مقص صغير لسه 120 (بلا مضاعفة)", eff.scissors_small === 120, `effective=${eff.scissors_small}`);
   topUp(ahmedU.id, 50000);
   const beforeT = balance(ahmedU.id);
   const rq = await requestGift(ahmed.token, "business_cards_500");

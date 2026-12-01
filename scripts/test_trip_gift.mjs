@@ -1,9 +1,10 @@
-// اختبار هدية رحلة الغردقة — روني 2026-11-30 «اعتمد خلاص» على 600 ألف مسحوبات:
+// اختبار هدية رحلة الغردقة — روني 2026-12-01 «خلى رحلة الغردقة 9000 نقطة وبعد الضعف 4500»:
 // رحلة الغردقة (فرد) — Beach Albatros، 5 أيام / 4 ليالي شامل كل حاجة.
-// سعر الفرد 19,800 ج ÷ 1.10 (النقطة = 1.10 ج) = 18,000 نقطة معلنة.
-// هدية كبيرة: بعد عتبة الـ500,000 مسحوبات بنص النقط = 9,000 عند الاستبدال.
+// سعرها المعلن الجديد 9,000 نقطة؛ هدية كبيرة: بعد عتبة الـ500,000 مسحوبات
+// بنص النقط = 4,500 عند الاستبدال.
 // حساب روني المختصر «600 ألف مسحوبات = الرحلة»: 600,000 ج × 16 نقطة/1,000 ج
-// (الخلطة القياسية) = 9,600 نقطة ≥ 9,000 — يعني الـ600 ألف تكفي وزيادة.
+// (الخلطة القياسية) = 9,600 نقطة ≥ 9,000 — يعني الـ600 ألف تكفي وزيادة
+// حتى بالسعر الكامل، وبالضعف تكفي مرتين.
 // التشغيل (على قاعدة اختبار فقط — لا تستخدم قاعدة البيانات الحية):
 //   DB_PATH=/tmp/jadtrip/jadtherm.db PORT=3100 node server.js &
 //   BASE_URL=http://localhost:3100 DB_PATH=/tmp/jadtrip/jadtherm.db node scripts/test_trip_gift.mjs
@@ -36,7 +37,7 @@ const approx = (a, b) => Math.abs(a - b) < 0.01;
 const balance = (id) => Number(db.prepare("SELECT points FROM users WHERE id=?").get(id).points || 0);
 const topUp = (id, pts) => db.prepare("UPDATE users SET points = points + ? WHERE id=?").run(pts, id);
 
-console.log("== هدية رحلة الغردقة (18,000 نقطة / 9,000 بعد المايلستون) ==");
+console.log("== هدية رحلة الغردقة (9,000 نقطة / 4,500 بعد المايلستون) ==");
 console.log(`BASE=${BASE} DB=${DB_PATH}`);
 
 const admin = await login("admin", "admin123");
@@ -73,20 +74,20 @@ async function approveGift(requestId) {
   if (!r.ok) throw new Error(`gift approve ${requestId} failed: ${JSON.stringify(r)}`);
 }
 
-// أ) تحت العتبة — رضا (مسحوبات صفر): الرحلة بسعرها الكامل 18,000
+// أ) تحت العتبة — رضا (مسحوبات صفر): الرحلة بسعرها الكامل 9,000
 {
   const g = await req("GET", "/api/gifts", reda.token);
   const trip = (g.gifts || []).find(x => x.key === "trip_hurghada");
   check("رضا: الرحلة موجودة في الكتالوج", !!trip, JSON.stringify((g.gifts || []).map(x => x.key)));
-  check("رضا: الرحلة معلنة 18,000 نقطة", trip && trip.points === 18000, trip && `points=${trip.points}`);
-  check("رضا: الرحلة بسعرها الكامل 18,000 تحت العتبة", trip && trip.effective_points === 18000, trip && `effective=${trip.effective_points}`);
+  check("رضا: الرحلة معلنة 9,000 نقطة", trip && trip.points === 9000, trip && `points=${trip.points}`);
+  check("رضا: الرحلة بسعرها الكامل 9,000 تحت العتبة", trip && trip.effective_points === 9000, trip && `effective=${trip.effective_points}`);
   check("رضا: العتبة لم تتحقق بعد", g.milestone && g.milestone.reached === false, JSON.stringify(g.milestone));
   topUp(redaU.id, 20000);
   const before = balance(redaU.id);
   const rq = await requestGift(reda.token, "trip_hurghada");
-  check("رضا: طلب الرحلة بـ18,000 نقطة كاملة", rq.points_cost === 18000, `cost=${rq.points_cost}`);
+  check("رضا: طلب الرحلة بـ9,000 نقطة كاملة", rq.points_cost === 9000, `cost=${rq.points_cost}`);
   await approveGift(rq.id);
-  check("رضا: اعتماد الرحلة خصم 18,000 بالظبط", approx(balance(redaU.id), before - 18000), `before=${before} after=${balance(redaU.id)}`);
+  check("رضا: اعتماد الرحلة خصم 9,000 بالظبط", approx(balance(redaU.id), before - 9000), `before=${before} after=${balance(redaU.id)}`);
 }
 
 // ب) فوق العتبة — أحمد: شغل بالخلطة القياسية = 600,884 ج مسحوبات
@@ -107,27 +108,27 @@ async function approveGift(requestId) {
   check("أحمد: العتبة تحققت (600,884)", g.milestone && g.milestone.reached === true && approx(g.milestone.cumulative, 600884), JSON.stringify(g.milestone));
   const eff = {};
   for (const x of (g.gifts || [])) eff[x.key] = x.effective_points;
-  check("أحمد: الرحلة بنص النقط 9,000", eff.trip_hurghada === 9000, `effective=${eff.trip_hurghada}`);
+  check("أحمد: الرحلة بنص النقط 4,500", eff.trip_hurghada === 4500, `effective=${eff.trip_hurghada}`);
   check("أحمد: هيلتي لسه بنص النقط 4,000", eff.hilti === 4000, `effective=${eff.hilti}`);
-  check("أحمد: عمرة لسه بنص النقط 19,091", eff.umrah === 19091, `effective=${eff.umrah}`);
-  check("أحمد: موتوسيكل لسه بنص النقط 20,455", eff.motorcycle === 20455, `effective=${eff.motorcycle}`);
-  check("أحمد: مقص صغير لسه 123 (بلا مضاعفة)", eff.scissors_small === 123, `effective=${eff.scissors_small}`);
+  check("أحمد: عمرة لسه بنص النقط 20,000", eff.umrah === 20000, `effective=${eff.umrah}`);
+  check("أحمد: موتوسيكل لسه بنص النقط 22,000", eff.motorcycle === 22000, `effective=${eff.motorcycle}`);
+  check("أحمد: مقص صغير لسه 120 (بلا مضاعفة)", eff.scissors_small === 120, `effective=${eff.scissors_small}`);
   check("أحمد: لحام كبيرة لسه 2,909 (بلا مضاعفة)", eff.welder_big === 2909, `effective=${eff.welder_big}`);
   topUp(ahmedU.id, 50000);
   const beforeT = balance(ahmedU.id);
   const rq = await requestGift(ahmed.token, "trip_hurghada");
-  check("أحمد: طلب الرحلة بـ9,000", rq.points_cost === 9000, `cost=${rq.points_cost}`);
+  check("أحمد: طلب الرحلة بـ4,500", rq.points_cost === 4500, `cost=${rq.points_cost}`);
   await approveGift(rq.id);
-  check("أحمد: اعتماد الرحلة خصم 9,000 بالظبط", approx(balance(ahmedU.id), beforeT - 9000), `after=${balance(ahmedU.id)}`);
+  check("أحمد: اعتماد الرحلة خصم 4,500 بالظبط", approx(balance(ahmedU.id), beforeT - 4500), `after=${balance(ahmedU.id)}`);
   const row = db.prepare("SELECT points_cost FROM gift_requests WHERE user_id=? AND gift_key='trip_hurghada' AND status='approved'").get(ahmedU.id);
-  check("سجل الرحلة يظهر 9,000 المخصومة فعلًا", row && row.points_cost === 9000, `cost=${row && row.points_cost}`);
+  check("سجل الرحلة يظهر 4,500 المخصومة فعلًا", row && row.points_cost === 4500, `cost=${row && row.points_cost}`);
 }
 
 // ج) حساب روني المختصر: 600,000 مسحوبات بالخلطة القياسية = 9,600 نقطة ≥ 9,000
 {
   const earned = 600000 * 16 / 1000;
   check("600,000 × 16/1,000 = 9,600 نقطة", earned === 9600, `earned=${earned}`);
-  check("9,600 ≥ 9,000 (سعر الرحلة بنص النقط)", earned >= 9000);
+  check("9,600 ≥ 9,000 (سعر الرحلة الكامل)", earned >= 9000);
   check("9,600 − 9,000 = 600 زيادة", earned - 9000 === 600);
 }
 
