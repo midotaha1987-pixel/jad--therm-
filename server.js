@@ -722,11 +722,14 @@ function couponCode() {
   } while (db.prepare("SELECT 1 FROM coupons WHERE code=?").get(code));
   return code;
 }
-// كوبونات ورقية بأرقام تسلسلية (روني 2026-11-30 «خليهم 30 من كل فئة»):
-// 180 كوبون — 30 من كل فئة (200/300/500) × سلسلتين (أبيض/جوان W، بولي PPR P).
-// الصيغة: GAD-W-200-0001 … GAD-W-500-0030 / GAD-P-200-0001 … GAD-P-500-0030.
+// كوبونات ورقية بأرقام تسلسلية (روني 2026-12-02 «خليهم 50 من كل فئة»):
+// 300 كوبون — 50 من كل فئة (200/300/500) × سلسلتين (أبيض/جوان W، بولي PPR P).
+// الصيغة: GAD-W-200-0001 … GAD-W-500-0050 / GAD-P-200-0001 … GAD-P-500-0050.
 // تُنشأ مرة واحدة عند التشغيل إن لم تكن موجودة (idempotent)؛ المالك = الأدمن،
-// الحالة 'available' حتى تُرسل لسباك أو تُصرف. القيمة الاسمية الإجمالية 60,000 ج.
+// الحالة 'available' حتى تُرسل لسباك أو تُصرف أو تُغلق من الأدمن. القيمة الاسمية
+// الإجمالية 100,000 ج (50,000 ج لكل سلسلة: 50×200 + 50×300 + 50×500).
+// حالة 'disabled' = مغلق من الأدمن: لا يُصرف ولا يُرسل حتى يُفتح تاني.
+const SERIAL_PER_TIER = 50;
 const SERIAL_CODE_RE = /^GAD-[WP]-[235]00-\d{4}$/;
 const SERIAL_COUPON_SERIES = [
   { prefix: "W", section: "white", product: "كوبون أبيض/جوان" },
@@ -736,7 +739,7 @@ function serialCouponList() {
   const out = [];
   for (const s of SERIAL_COUPON_SERIES)
     for (const tier of TIERS)
-      for (let n = 1; n <= 30; n++)
+      for (let n = 1; n <= SERIAL_PER_TIER; n++)
         out.push({ code: `GAD-${s.prefix}-${tier}-${String(n).padStart(4, "0")}`, value: tier, section: s.section, product: `${s.product} ${tier}` });
   return out;
 }
@@ -755,18 +758,72 @@ function seedSerialCoupons() {
     db.exec("COMMIT");
   } catch (e) { db.exec("ROLLBACK"); throw e; }
   if (created > 0)
-    logTx(admin.id, "coupon_create", createdValue, `إنشاء ${created} كوبون تسلسلي (GAD-W/GAD-P 0001–0030 × فئات 200/300/500) — قيمة اسمية ${createdValue} ج`, null);
+    logTx(admin.id, "coupon_create", createdValue, `إنشاء ${created} كوبون تسلسلي (GAD-W/GAD-P 0001–0050 × فئات 200/300/500) — قيمة اسمية ${createdValue} ج`, null);
   console.log(`Serial coupons seed: ${created} created (${list.length - created} already present)`);
   return created;
 }
 seedSerialCoupons();
 app.get("/api/coupons", auth, (req, res) => {
   const u = req.user;
+  // فلاتر اختيارية (لإدارة الكوبونات التسلسلية): q = جزء من الكود،
+  // status = available/partial/redeemed/disabled، limit = عدد النتائج (افتراضي 100، حد أقصى 500)
+  const q = String(req.query.q || "").trim();
+  const status = String(req.query.status || "").trim();
+  const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 100));
+  const conds = [], params = [];
+  if (q) { conds.push("code LIKE ?"); params.push(`%${q}%`); }
+  if (status) { conds.push("status = ?"); params.push(status); }
   let rows;
-  if (u.role === "admin") rows = db.prepare("SELECT * FROM coupons ORDER BY id DESC LIMIT 100").all();
-  else rows = db.prepare("SELECT * FROM coupons WHERE owner_id=? OR created_by=? ORDER BY id DESC LIMIT 100").all(u.id, u.id);
+  if (u.role === "admin") {
+    rows = db.prepare(`SELECT * FROM coupons ${conds.length ? "WHERE " + conds.join(" AND ") : ""} ORDER BY id DESC LIMIT ?`).all(...params, limit);
+  } else {
+    const scope = "(owner_id=? OR created_by=?)";
+    const where = conds.length ? conds.join(" AND ") + " AND " + scope : scope;
+    rows = db.prepare(`SELECT * FROM coupons WHERE ${where} ORDER BY id DESC LIMIT ?`).all(...params, u.id, u.id, limit);
+  }
   // زيادة التأخير الحالية لكل كوبون — لعرض المتبقي بعد التحويل بالنسبة مباشرة على الكارت
   res.json({ ok: true, coupons: rows.map(c => ({ ...c, tier: tierOf(c.value), bonus: delayBonus(c.created_at) })) });
+});
+// إغلاق/فتح كوبون واحد (الأدمن فقط): available ←→ disabled.
+// المستبدل أو المصروف جزئيًا لا يُغلق (قيمته خرجت خلاص).
+app.post("/api/coupons/:id/toggle", auth, requireRole("admin"), (req, res) => {
+  const c = db.prepare("SELECT * FROM coupons WHERE id=?").get(req.params.id);
+  if (!c) return res.status(404).json({ ok: false, error: "الكوبون غير موجود" });
+  if (c.status === "redeemed" || c.status === "partial")
+    return res.status(400).json({ ok: false, error: "لا يمكن إغلاق/فتح كوبون مستبدل أو مصروف جزئيًا" });
+  const next = c.status === "disabled" ? "available" : "disabled";
+  db.prepare("UPDATE coupons SET status=? WHERE id=?").run(next, c.id);
+  logTx(req.user.id, "coupon_toggle", c.value, `${next === "disabled" ? "إغلاق" : "فتح"} كوبون ${c.code}`, c.id);
+  res.json({ ok: true, coupon: { ...c, status: next } });
+});
+// إغلاق/فتح جماعي للكوبونات التسلسلية (الأدمن فقط):
+// {series: 'W'|'P'|null, tier: 200|300|500|null, disabled: true|false}
+// null = كل السلاسل/الفئات. يطال فقط الكوبونات في available/disabled —
+// المستبدل والجزئي لا يُمس. يرجع عدد ما تغيّر فعلًا.
+app.post("/api/coupons/serial-toggle", auth, requireRole("admin"), (req, res) => {
+  const { series, tier, disabled } = req.body || {};
+  if (disabled !== true && disabled !== false)
+    return res.status(400).json({ ok: false, error: "حدد disabled: true للإغلاق أو false للفتح" });
+  if (series != null && series !== "W" && series !== "P")
+    return res.status(400).json({ ok: false, error: "السلسلة المسموحة: W أو P فقط" });
+  if (tier != null && ![200, 300, 500].includes(Number(tier)))
+    return res.status(400).json({ ok: false, error: "الفئة المسموحة: 200 أو 300 أو 500 فقط" });
+  const from = disabled ? "available" : "disabled";
+  const to = disabled ? "disabled" : "available";
+  const conds = ["code LIKE 'GAD-%'", "status = ?"], params = [from];
+  if (series) { conds.push("code LIKE ?"); params.push(`GAD-${series}-%`); }
+  if (tier != null) { conds.push("value = ?"); params.push(Number(tier)); }
+  const rows = db.prepare(`SELECT id, code, value FROM coupons WHERE ${conds.join(" AND ")}`).all(...params);
+  db.exec("BEGIN");
+  try {
+    const upd = db.prepare("UPDATE coupons SET status=? WHERE id=?");
+    for (const r of rows) upd.run(to, r.id);
+    db.exec("COMMIT");
+  } catch (e) { db.exec("ROLLBACK"); throw e; }
+  const scope = `${series ? "سلسلة " + series + " " : "كل السلاسل "}${tier != null ? "فئة " + tier + " " : ""}`;
+  logTx(req.user.id, "coupon_toggle", rows.reduce((a, r) => a + Number(r.value), 0),
+    `${disabled ? "إغلاق" : "فتح"} جماعي: ${rows.length} كوبون تسلسلي (${scope})`, null);
+  res.json({ ok: true, changed: rows.length });
 });
 // QR لكل كوبون: يفتح رابط استبدال الكوبون (يملأ الكود تلقائيًا عند المسح)
 app.get("/api/coupons/:id/qr", auth, (req, res) => {
@@ -828,6 +885,7 @@ app.post("/api/coupons/:id/send", auth, (req, res) => {
   const c = db.prepare("SELECT * FROM coupons WHERE id=?").get(req.params.id);
   if (!c) return res.status(404).json({ ok: false, error: "الكوبون غير موجود" });
   if (c.owner_id !== req.user.id && req.user.role !== "admin") return res.status(403).json({ ok: false, error: "الكوبون ليس ملكك" });
+  if (c.status === "disabled") return res.status(400).json({ ok: false, error: "الكوبون مغلق" });
   if (c.status !== "available") return res.status(400).json({ ok: false, error: "الكوبون غير متاح" });
   const to = db.prepare("SELECT * FROM users WHERE id=?").get(Number(req.body.toUserId));
   if (!to) return res.status(400).json({ ok: false, error: "المستلم غير موجود" });
@@ -849,6 +907,10 @@ app.post("/api/coupons/:id/redeem", auth, (req, res) => {
   if (c.status === "redeemed") {
     if (isCard) logCardScan(c.card_id, c.code, req.user.id, "redeem_blocked_used", "محاولة صرف كوبون مستبدل بالكامل");
     return res.status(400).json({ ok: false, error: "الكوبون مستبدل بالكامل" });
+  }
+  if (c.status === "disabled") {
+    if (isCard) logCardScan(c.card_id, c.code, req.user.id, "redeem_blocked_disabled", "محاولة صرف كوبون مغلق");
+    return res.status(400).json({ ok: false, error: "الكوبون مغلق" });
   }
   // كارت الكوبون لازم يكون مفتوح (مش مقفول ولا مجمد) وقت الصرف
   let card = null;
