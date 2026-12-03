@@ -1041,7 +1041,9 @@ async function vWarranty() {
   <div class="card"><h3>📁 مكتبة شهادات الضمان</h3>
     ${ME.role === "admin" ? `<div class="row"><input id="wfTitle" placeholder="عنوان الشهادة (مثال: شهادة ضمان شقة العميل أحمد)">
       <label class="btn small" style="cursor:pointer">📎 رفع ملف شهادة
-        <input type="file" accept=".pdf,image/*" style="display:none" onchange="uploadWarrantyFile(this)"></label></div>` : ""}
+        <input type="file" accept=".pdf,image/*" style="display:none" onchange="uploadWarrantyFile(this)"></label>
+      <label class="btn small" style="cursor:pointer">📷 صوّر الشهادة
+        <input type="file" accept="image/*" capture="environment" style="display:none" onchange="photoWarrantyFile(this)"></label></div>` : ""}
     <div id="wfList" class="mt">${w.files.map(f => `<div class="coupon"><b>${esc(f.title)}</b> — <span class="muted">${esc(f.created_at.slice(0, 16))}</span><br>
       <a class="btn small" href="${f.url}?token=${TOKEN}" target="_blank">👁️ عرض الملف</a>
       <a class="btn small" href="${f.url}?token=${TOKEN}" download>⬇️ تحميل</a>
@@ -1060,6 +1062,21 @@ async function uploadWarrantyFile(inputEl) {
     });
     await api("POST", "/api/warranty-files", { title, filename: f.name, mime: f.type || "", data: String(dataUrl).split(",")[1] || "" });
     alert("تم حفظ شهادة الضمان ✅"); showTab("warranty");
+  } catch (e) { alert(e.message); }
+  inputEl.value = "";
+}
+async function photoWarrantyFile(inputEl) {
+  const f = inputEl.files && inputEl.files[0];
+  if (!f) return;
+  if (f.size > 8 * 1024 * 1024) { alert("الملف كبير — أقصى 8 ميجا"); return; }
+  const title = ($("#wfTitle").value || "").trim()
+    || ("شهادة ضمان — " + new Date().toLocaleString("ar-EG"));
+  try {
+    const dataUrl = await new Promise((res, rej) => {
+      const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f);
+    });
+    await api("POST", "/api/warranty-files", { title, filename: f.name, mime: f.type || "image/jpeg", data: String(dataUrl).split(",")[1] || "" });
+    alert("تم حفظ صورة الشهادة ✅"); showTab("warranty");
   } catch (e) { alert(e.message); }
   inputEl.value = "";
 }
