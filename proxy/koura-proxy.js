@@ -12,7 +12,22 @@
  *                           plain IP, /live/ or /hlsr/ paths only)
  *
  * Credentials ONLY from env vars XTREAM_HOST / XTREAM_USER / XTREAM_PASS
- * (set as Railway Variables — never in this file, never in any response).
+ * (account 1) and XTREAM2_HOST / XTREAM2_USER / XTREAM2_PASS (account 2,
+ * optional — set as Railway Variables, never in this file, never in any
+ * response, never in logs).
+ *
+ * Multi-account rotation (Rony 2026-12-04 «وزع المشاهدين»): both live
+ * accounts allow 1 simultaneous stream each, so the proxy keeps a pool of
+ * accounts and gives each viewer a free one. Account 1 (rochdi) is the
+ * primary; account 2 (otvipserv) is the failover. A playlist request
+ * picks the first account that (a) has a mapping for the requested id and
+ * (b) has a free connection slot; on fetch failure it tries the next
+ * account. All busy -> 403 "full"; all failed -> 502. Connection slots
+ * are tracked per account (viewer + channel) and free 60s after the last
+ * playlist request, like the viewer window. /seg/ stays account-agnostic:
+ * the absolute upstream URL already carries the right account; the SSRF
+ * guard accepts either account's host (or a plain IP) and /live/, /hlsr/
+ * or /hls/ paths (account 2 serves segments from /hls/).
  *
  * Limits (Rony 2026-12-04):
  *   - Allowlist: only channel ids in ALLOWED_IDS (96 ids, SD-first).
@@ -20,6 +35,9 @@
  *     ?v=<random viewer id> to playlist URLs (falls back to client IP).
  *     A viewer counts as active for 60s after its last playlist request.
  *     A 9th distinct viewer gets 403 "full". Segments are NOT capped.
+ *     (With 1-connection accounts the per-account slot limit binds
+ *     first, so the effective per-channel concurrency is the number of
+ *     accounts with a mapping for that channel.)
  *   - Budget cap: streams get 85% of the Railway $5 credit, i.e. 85 GB
  *     of served bytes per calendar month (STREAM_BUDGET_GB overrides).
  *     Counter persists in data/koura-proxy-state.json {month, bytes} and
@@ -133,7 +151,51 @@ const ALLOWED_IDS = new Set([
 ]);
 
 const VIEWER_CAP = 8; // concurrent viewers per channel
+const ACCOUNT_MAX_CONN = 1; // both live accounts allow 1 simultaneous stream
 const VIEWER_TTL_MS = 60 * 1000; // viewer stays "active" 60s after last playlist request
+
+// Account 2 (otvipserv) id map: page's rochdi stream id -> otvipserv stream id.
+// Built 2026-12-04 by name-matching the page's 30 channels against the
+// otvipserv live list (12,648 channels). beIN/XTRA per the verified mapping;
+// other channels prefer an SD variant when one exists, else HD (4K only when
+// nothing else exists: AlKass 6/8, Dubai Sports 2). XTRA 1 S2 maps to the
+// otvipserv SD variant, S3 + the page's HD sources to the HD variant.
+// Rochdi ids NOT in this map (XTRA 4-9 S2: 1805020, 1805023, 1805026,
+// 1805029, 1805032, 1805035 — no otvipserv equivalent exists) stay
+// account-1-only.
+const ACCT2_IDS = new Map(Object.entries({
+  // beIN Sports 1-9: rochdi S2 + S3 + page HD sources -> otvipserv HD
+  "968452": "436883", "897751": "436883", "1461007": "436883", "1478753": "436883", "1478741": "436883",
+  "968453": "436882", "897752": "436882", "1461008": "436882", "1478755": "436882", "1478742": "436882",
+  "968454": "436881", "897753": "436881", "1461009": "436881", "1478757": "436881", "1478743": "436881",
+  "968455": "436880", "897754": "436880", "1462095": "436880", "1478759": "436880", "1478744": "436880",
+  "968456": "436879", "897755": "436879", "1462096": "436879", "1478761": "436879", "1478745": "436879",
+  "968457": "436878", "897756": "436878", "1462097": "436878", "1478763": "436878", "1478746": "436878",
+  "968458": "439682", "897757": "439682", "1591580": "439682", "1478765": "439682", "1478747": "439682",
+  "968459": "439683", "897758": "439683", "1591581": "439683", "1478767": "439683", "1478748": "439683",
+  "968460": "439684", "897759": "439684", "1591582": "439684", "1478769": "439684", "1478749": "439684",
+  // beIN XTRA 1-3: S2 -> SD, S3 + page sources -> HD
+  "968464": "443259", "897760": "443256", "1591555": "443256", "1478776": "443256", "1478775": "443256",
+  "968465": "443258", "897761": "443255", "1591556": "443255", "1478780": "443255", "1478777": "443255",
+  "968466": "443257", "897762": "443254", "1591557": "443254", "1478779": "443254", "1478778": "443254",
+  // AD Sports 1 (SD) / 2 (HD, no SD exists)
+  "1440468": "419296", "1447187": "419296", "1458066": "419296",
+  "1440469": "358150", "1447188": "358150", "1458065": "358150",
+  // AD Sports Premium 1 / 2 (SD)
+  "653704": "358166", "1002129": "358166", "1447326": "358166",
+  "653705": "358165", "1002130": "358165", "1447328": "358165",
+  // AlKass 1-8 (HD, except 6/8 which only exist as 4K)
+  "711512": "358149", "711515": "358148", "713343": "358147", "711517": "358146",
+  "711525": "358145", "711526": "337098", "1462181": "32914354", "1462182": "32914353",
+  // Dubai Sports 1 (HD) / 2 (4K only)
+  "1280": "358130", "1440478": "358129",
+  // ON Sports / MAX / PLUS (SD)
+  "2154": "435636", "421502": "435636",
+  "1829632": "487198", "1829633": "487198",
+  "1829634": "487200",
+  // Al Sharjah Sport (HD, no SD exists)
+  "1440480": "484357", "647194": "484357", "1446988": "484357",
+}));
 const DEFAULT_BUDGET_GB = 85; // streams: 85% of the Railway $5 credit (~100 GB)
 const GIB = 1024 ** 3;
 // A live playlist is ~1-2 KB; if less than that remains in the budget the
@@ -212,27 +274,63 @@ function b64urlEncode(str) {
 function b64urlDecode(str) {
   return Buffer.from(str, "base64url").toString("utf8");
 }
-function segmentTargetAllowed(target, host) {
+function segmentTargetAllowed(target, hosts) {
   try {
     const u = new URL(target);
     if (u.protocol !== "http:" && u.protocol !== "https:") return false;
-    const panelHost = host.split(":")[0];
-    const isPanelHost = u.hostname === panelHost;
+    const panelHosts = hosts.map((h) => h.split(":")[0]);
+    const isPanelHost = panelHosts.includes(u.hostname);
     const isIp = /^\d{1,3}(\.\d{1,3}){3}$/.test(u.hostname);
-    const okPath = u.pathname.startsWith("/live/") || u.pathname.startsWith("/hlsr/");
+    // Account 1 redirects segments to a bare IP under /hlsr/; account 2
+    // serves them on-host under /hls/.
+    const okPath = u.pathname.startsWith("/live/") || u.pathname.startsWith("/hlsr/") || u.pathname.startsWith("/hls/");
     return (isPanelHost || isIp) && okPath;
   } catch {
     return false;
   }
 }
-function kouraEnv() {
-  const env = {
-    XTREAM_HOST: process.env.XTREAM_HOST,
-    XTREAM_USER: process.env.XTREAM_USER,
-    XTREAM_PASS: process.env.XTREAM_PASS,
+// Account pool. Account 1 is required (missing -> null -> 500 "missing env",
+// as before); account 2 is optional — when XTREAM2_* are absent the proxy
+// behaves single-account. ids maps the page's rochdi stream id to this
+// account's stream id; null = identity (account 1). Never log these values.
+function kouraAccounts() {
+  const a1 = {
+    host: process.env.XTREAM_HOST,
+    user: process.env.XTREAM_USER,
+    pass: process.env.XTREAM_PASS,
+    ids: null,
   };
-  if (!env.XTREAM_HOST || !env.XTREAM_USER || !env.XTREAM_PASS) return null;
-  return env;
+  if (!a1.host || !a1.user || !a1.pass) return null;
+  const accounts = [a1];
+  const a2 = {
+    host: process.env.XTREAM2_HOST,
+    user: process.env.XTREAM2_USER,
+    pass: process.env.XTREAM2_PASS,
+    ids: ACCT2_IDS,
+  };
+  if (a2.host && a2.user && a2.pass) {
+    accounts.push(a2);
+  } else if (a2.host || a2.user || a2.pass) {
+    // Partial account-2 config: ignore it, but say so (no values logged).
+    console.warn("[koura] XTREAM2_* incomplete — account 2 disabled");
+  }
+  return accounts;
+}
+// Connection slots: one Map per account index, key "<channelId>:<viewerId>"
+// -> lastSeenMs. A viewer holds a slot while it keeps re-requesting the
+// playlist; the slot frees VIEWER_TTL_MS after the last playlist request,
+// like the viewer window. Env never changes at runtime, so account indices
+// are stable.
+const accountSlots = [];
+function slotsFor(ai) {
+  let s = accountSlots[ai];
+  if (!s) { s = new Map(); accountSlots[ai] = s; }
+  return s;
+}
+function pruneSlots(slots, now) {
+  for (const [k, seen] of slots) {
+    if (now - seen > VIEWER_TTL_MS) slots.delete(k);
+  }
 }
 function plain(res, status, body) {
   res.status(status);
@@ -251,8 +349,8 @@ router.options("/seg/:b64", (req, res) => { corsHeaders(res); res.status(204).en
 
 router.get("/live/:id.m3u8", async (req, res) => {
   try {
-    const env = kouraEnv();
-    if (!env) return plain(res, 500, "missing env");
+    const accounts = kouraAccounts();
+    if (!accounts) return plain(res, 500, "missing env");
     const id = req.params.id;
     if (!ALLOWED_IDS.has(id)) return plain(res, 403, "channel not allowed");
     if (budgetExhausted()) return plain(res, 503, "budget exhausted");
@@ -263,35 +361,70 @@ router.get("/live/:id.m3u8", async (req, res) => {
     if (!m.has(vid) && m.size >= VIEWER_CAP) return plain(res, 403, "full");
     m.set(vid, now);
 
-    let upstream;
-    try {
-      upstream = await fetch(
-        `http://${env.XTREAM_HOST}/live/${env.XTREAM_USER}/${env.XTREAM_PASS}/${id}.m3u8`,
-        { redirect: "follow", headers: { "User-Agent": UA } }
-      );
-    } catch {
-      return plain(res, 502, "upstream fetch failed");
+    // Rotation: first account with a mapping for this id and a free
+    // connection slot; on fetch failure try the next account. A slot a
+    // viewer already holds is reused (playlist refreshes don't take a
+    // second slot); a freshly reserved slot is released if the fetch fails.
+    let attempted = false;
+    let lastStatus = null;
+    let lastNetFail = false;
+    for (let ai = 0; ai < accounts.length; ai++) {
+      const acct = accounts[ai];
+      const upstreamId = acct.ids ? acct.ids.get(id) : id;
+      if (!upstreamId) continue; // this account has no mapping for the id
+      const slotKey = id + ":" + vid;
+      const slots = slotsFor(ai);
+      pruneSlots(slots, now);
+      const held = slots.has(slotKey);
+      if (!held && slots.size >= ACCOUNT_MAX_CONN) continue; // account busy
+      slots.set(slotKey, now);
+      let upstream;
+      try {
+        upstream = await fetch(
+          `http://${acct.host}/live/${acct.user}/${acct.pass}/${upstreamId}.m3u8`,
+          { redirect: "follow", headers: { "User-Agent": UA } }
+        );
+      } catch {
+        if (!held) slots.delete(slotKey);
+        attempted = true;
+        lastNetFail = true;
+        continue;
+      }
+      if (!upstream.ok) {
+        if (!held) slots.delete(slotKey);
+        attempted = true;
+        lastNetFail = false;
+        lastStatus = upstream.status;
+        continue;
+      }
+      const text = await upstream.text();
+      const base = new URL(upstream.url);
+      const lines = text.split("\n").map((raw) => {
+        const line = raw.trim();
+        if (!line || line.startsWith("#")) return line;
+        const abs = new URL(line, base).toString();
+        return `/seg/${b64urlEncode(abs)}`;
+      });
+      const body = lines.join("\n");
+      const bodyBytes = Buffer.byteLength(body, "utf8");
+      // Don't serve a response that would push usage over the cap (also makes
+      // tiny-budget testing deterministic: first request already exceeds it).
+      if (state.bytes + bodyBytes > budgetCapBytes()) {
+        if (!held) slots.delete(slotKey);
+        return plain(res, 503, "budget exhausted");
+      }
+      countBytes(bodyBytes);
+      res.status(200);
+      corsHeaders(res);
+      res.setHeader("Content-Type", "application/vnd.apple.mpegurl");
+      res.setHeader("Cache-Control", "no-cache, no-store");
+      res.send(body);
+      return;
     }
-    if (!upstream.ok) return plain(res, 502, "upstream error " + upstream.status);
-    const text = await upstream.text();
-    const base = new URL(upstream.url);
-    const lines = text.split("\n").map((raw) => {
-      const line = raw.trim();
-      if (!line || line.startsWith("#")) return line;
-      const abs = new URL(line, base).toString();
-      return `/seg/${b64urlEncode(abs)}`;
-    });
-    const body = lines.join("\n");
-    const bodyBytes = Buffer.byteLength(body, "utf8");
-    // Don't serve a response that would push usage over the cap (also makes
-    // tiny-budget testing deterministic: first request already exceeds it).
-    if (state.bytes + bodyBytes > budgetCapBytes()) return plain(res, 503, "budget exhausted");
-    countBytes(bodyBytes);
-    res.status(200);
-    corsHeaders(res);
-    res.setHeader("Content-Type", "application/vnd.apple.mpegurl");
-    res.setHeader("Cache-Control", "no-cache, no-store");
-    res.send(body);
+    if (attempted) {
+      return plain(res, 502, lastNetFail ? "upstream fetch failed" : "upstream error " + lastStatus);
+    }
+    return plain(res, 403, "full");
   } catch (e) {
     console.error("[koura] playlist error", e);
     if (!res.headersSent) plain(res, 500, "error");
@@ -300,15 +433,15 @@ router.get("/live/:id.m3u8", async (req, res) => {
 
 router.get("/seg/:b64", async (req, res) => {
   try {
-    const env = kouraEnv();
-    if (!env) return plain(res, 500, "missing env");
+    const accounts = kouraAccounts();
+    if (!accounts) return plain(res, 500, "missing env");
     let target;
     try {
       target = b64urlDecode(req.params.b64);
     } catch {
       return plain(res, 400, "bad segment");
     }
-    if (!segmentTargetAllowed(target, env.XTREAM_HOST)) return plain(res, 403, "forbidden");
+    if (!segmentTargetAllowed(target, accounts.map((a) => a.host))) return plain(res, 403, "forbidden");
     let upstream;
     try {
       upstream = await fetch(target, { headers: { "User-Agent": UA } });
