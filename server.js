@@ -421,6 +421,12 @@ const app = express();
 app.use(express.json({ limit: "2mb" }));
 app.use(express.static(path.join(__dirname, "public")));
 
+// كورة لايف 2 — بروكسي Xtream (proxy/koura-proxy.js): مسارات عامة /live و /seg
+// بلا مصادقة، بحد 8 متفرجين لكل قناة وحد ميزانية بث 85 جيجا/شهر.
+// معزول تمامًا عن مسارات جاد — لا يمس أي مسار أو قاعدة بيانات أو auth.
+// مهم: قبل الـ SPA catch-all في آخر الملف، وإلا ابتلعها.
+app.use(require("./proxy/koura-proxy"));
+
 function auth(req, res, next) {
   const h = req.headers.authorization || "";
   const token = h.startsWith("Bearer ") ? h.slice(7) : null;

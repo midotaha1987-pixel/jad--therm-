@@ -19,3 +19,4 @@ radwan-standalone/mobile/android/local.properties
 .DS_Store
 data/uploads/*
 !data/uploads/.gitkeep
+data/koura-proxy-state.json
