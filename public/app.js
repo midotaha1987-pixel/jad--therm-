@@ -212,45 +212,19 @@ async function vHome() {
 // ---------------- الكوبونات ----------------
 const COUPON_STATUS_AR = { available: "متاح", partial: "متبقٍ جزئي", redeemed: "مستبدل بالكامل", disabled: "🔒 مغلق" };
 // فلاتر قائمة الكوبونات (بحث + حالة) — تحفظ بين مرات عرض التبويب
+// البحث لحظي (Rony 2026-12-05): اكتب جزء من رقم الكوبون أو اسم صاحبه أو تليفونه
+// والكوبونات الشبهه تظهر علطول، من غير زرار بحث — والترتيب: رقم مطابق أولًا،
+// ثم اسم يبدأ بالبحث، ثم تليفون، ثم اسم يحتوي البحث، ثم منتج.
 let cpFilterQ = "", cpFilterStatus = "";
-async function vCoupons() {
-  const qs = new URLSearchParams();
-  if (cpFilterQ) qs.set("q", cpFilterQ);
-  if (cpFilterStatus) qs.set("status", cpFilterStatus);
-  qs.set("limit", "500");
-  const [c, users] = await Promise.all([api("GET", "/api/coupons?" + qs.toString()), ME.role === "admin" || ME.role === "distributor" ? api("GET", "/api/users").catch(() => ({ users: [] })) : { users: [] }]);
-  let h = "";
-  if (ME.role === "admin") {
-    h += `<div class="card"><h2>إنشاء كوبون (الأدمن فقط)</h2><div class="row">
-      <input id="cpVal" type="number" placeholder="قيمة الكوبون بالجنيه">
-      <input id="cpProd" placeholder="المنتج (اختياري)">
-      <button class="btn" onclick="createCoupon()">إنشاء كوبون</button></div></div>`;
-    h += `<div class="card"><h2>🔒 إغلاق / فتح الكوبونات التسلسلية</h2>
-      <div class="row">
-        <input id="cpQ" placeholder="بحث برقم الكوبون (مثال: GAD-P-500)" value="${esc(cpFilterQ)}" style="flex:1">
-        <select id="cpStatus" style="max-width:180px">
-          <option value="">كل الحالات</option>
-          <option value="available"${cpFilterStatus === "available" ? " selected" : ""}>متاح</option>
-          <option value="partial"${cpFilterStatus === "partial" ? " selected" : ""}>متبقٍ جزئي</option>
-          <option value="redeemed"${cpFilterStatus === "redeemed" ? " selected" : ""}>مستبدل بالكامل</option>
-          <option value="disabled"${cpFilterStatus === "disabled" ? " selected" : ""}>مغلق</option>
-        </select>
-        <button class="btn" onclick="applyCpFilter()">🔍 بحث</button></div>
-      <div class="row mt">
-        <select id="cpBulkSeries" style="max-width:180px"><option value="">كل السلاسل</option><option value="W">أبيض/جوان (W)</option><option value="P">بولي (P)</option></select>
-        <select id="cpBulkTier" style="max-width:140px"><option value="">كل الفئات</option><option value="200">200 ج</option><option value="300">300 ج</option><option value="500">500 ج</option></select>
-        <button class="btn small danger" onclick="bulkToggleCoupons(true)">🔒 إغلاق المحدد</button>
-        <button class="btn small green" onclick="bulkToggleCoupons(false)">🔓 فتح المحدد</button></div>
-      <p class="muted">الكوبون المغلق لا يُصرف ولا يُرسل حتى يُفتح تاني — والمستبدل والمصروف جزئيًا لا يُغلق.</p></div>`;
-  }
-  h += `<div class="card"><h2>الكوبونات</h2>${c.coupons.map(x => {
-    const remaining = x.remaining_value != null ? x.remaining_value : x.value;
-    const isOwner = x.owner_id === ME.id;
-    // المتبقي بعد التحويل بنسبة زيادة التأخير الحالية — يظهر مباشرة على الكارت
-    const bonus = x.bonus || { valuePct: 0, days: 0 };
-    const converted = Math.round(remaining * (1 + (bonus.valuePct || 0) / 100) * 100) / 100;
-    const canRedeem = (x.status === "available" || x.status === "partial") && (isOwner || ME.role === "admin");
-    return `<div class="coupon"><code>${esc(x.code)}</code> — <b>${fmt(x.value)} ج</b> ${tierBadgeHTML(x.tier)} ${sectionLabelHTML(x.section)} ${x.product ? "— " + esc(x.product) : ""}
+let ALL_COUPONS = [], COUPON_USERS = [];
+function couponRowHTML(x) {
+  const remaining = x.remaining_value != null ? x.remaining_value : x.value;
+  const isOwner = x.owner_id === ME.id;
+  // المتبقي بعد التحويل بنسبة زيادة التأخير الحالية — يظهر مباشرة على الكارت
+  const bonus = x.bonus || { valuePct: 0, days: 0 };
+  const converted = Math.round(remaining * (1 + (bonus.valuePct || 0) / 100) * 100) / 100;
+  const canRedeem = (x.status === "available" || x.status === "partial") && (isOwner || ME.role === "admin");
+  return `<div class="coupon"><code>${esc(x.code)}</code> — <b>${fmt(x.value)} ج</b> ${tierBadgeHTML(x.tier)} ${sectionLabelHTML(x.section)} ${x.product ? "— " + esc(x.product) : ""}${x.owner_id !== ME.id && x.owner_name ? ` — 👤 ${esc(x.owner_name)}` : ""}
     <span class="badge ${x.status === "redeemed" ? "grey" : x.status === "partial" ? "amber" : x.status === "disabled" ? "red" : "green"}">${COUPON_STATUS_AR[x.status] || x.status}</span>
     ${x.status === "partial" ? `<br>المتبقي: <b>${fmt(remaining)} ج</b> من ${fmt(x.value)} ج${bonus.valuePct > 0 ? ` — بعد زيادة التأخير (+${bonus.valuePct}%): <b>${fmt(converted)} ج</b>` : ""}` : ""}
     ${x.status === "redeemed" && x.redeemed_value ? `<br>تم صرف: <b>${fmt(x.redeemed_value)} ج</b>` : ""}
@@ -261,13 +235,71 @@ async function vCoupons() {
       <button class="btn small" onclick="redeemPart(${x.id}, ${remaining})">💰 صرف جزء من الكوبون</button>
       ${x.status === "available" ? `<button class="btn small green" onclick="redeemAll(${x.id}, 'الإجمالي')">💰 صرف الإجمالي (${fmt(converted)} ج)</button>` : ""}
       ${x.status === "partial" ? `<button class="btn small green" onclick="redeemAll(${x.id}, 'المتبقي')">💰 صرف المتبقي (${fmt(converted)} ج)</button>` : ""}` : ""}
-      ${x.status !== "redeemed" && x.status !== "disabled" && (isOwner || ME.role === "admin") ? `<select id="sendTo${x.id}" style="max-width:220px">${users.users.filter(u => u.id !== ME.id).map(u => `<option value="${u.id}">${esc(u.name)} (${ROLE_AR[u.role]})</option>`).join("")}</select>
+      ${x.status !== "redeemed" && x.status !== "disabled" && (isOwner || ME.role === "admin") ? `<select id="sendTo${x.id}" style="max-width:220px">${COUPON_USERS.filter(u => u.id !== ME.id).map(u => `<option value="${u.id}">${esc(u.name)} (${ROLE_AR[u.role]})</option>`).join("")}</select>
       <button class="btn small" onclick="sendCoupon(${x.id})">إرسال</button>
       <button class="btn small" onclick="shareCouponWA(${x.id}, '${esc(x.code)}', ${x.value}, ${remaining})">📲 واتساب</button>` : ""}
       ${ME.role === "admin" && (x.status === "available" || x.status === "disabled") ? `<button class="btn small" onclick="toggleCoupon(${x.id}, '${esc(x.code)}', ${x.status === "disabled"})">${x.status === "disabled" ? "🔓 فتح" : "🔒 إغلاق"}</button>` : ""}
       ${ME.role === "admin" ? `<button class="btn small danger" onclick="deleteCoupon(${x.id}, '${esc(x.code)}')">🗑️ حذف</button>` : ""}
     </div></div>`;
-  }).join("") || `<p class="muted">لا توجد كوبونات</p>`}</div>`;
+}
+function couponsListHTML(list) {
+  return list.map(x => couponRowHTML(x)).join("") || `<p class="muted">لا توجد كوبونات مطابقة</p>`;
+}
+function couponMatchScore(x, q) {
+  const code = (x.code || "").toUpperCase();
+  const name = (x.owner_name || "").trim();
+  const phone = canonPhone(x.owner_phone || "");
+  const prod = (x.product || "").trim();
+  const qUp = q.toUpperCase();
+  const qDig = canonPhone(q);
+  if (code.includes(qUp)) return 0;
+  if (name.startsWith(q)) return 1;
+  if (qDig.length >= 3 && phone.includes(qDig)) return 2;
+  if (name.includes(q)) return 3;
+  if (prod.includes(q)) return 4;
+  return -1;
+}
+function applyCouponFilter(list) {
+  let out = list;
+  if (cpFilterStatus) out = out.filter(x => x.status === cpFilterStatus);
+  const q = cpFilterQ;
+  if (q) out = out.map(x => [couponMatchScore(x, q), x]).filter(([s]) => s >= 0).sort((a, b) => a[0] - b[0]).map(([, x]) => x);
+  return out;
+}
+function filterCoupons() {
+  cpFilterQ = ($("#cpQ")?.value || "").trim();
+  cpFilterStatus = $("#cpStatus")?.value || "";
+  const box = $("#couponsList");
+  if (box) box.innerHTML = couponsListHTML(applyCouponFilter(ALL_COUPONS));
+}
+async function vCoupons() {
+  const [c, users] = await Promise.all([api("GET", "/api/coupons?limit=500"), ME.role === "admin" || ME.role === "distributor" ? api("GET", "/api/users").catch(() => ({ users: [] })) : { users: [] }]);
+  ALL_COUPONS = c.coupons || [];
+  COUPON_USERS = users.users || [];
+  let h = "";
+  if (ME.role === "admin") {
+    h += `<div class="card"><h2>إنشاء كوبون (الأدمن فقط)</h2><div class="row">
+      <input id="cpVal" type="number" placeholder="قيمة الكوبون بالجنيه">
+      <input id="cpProd" placeholder="المنتج (اختياري)">
+      <button class="btn" onclick="createCoupon()">إنشاء كوبون</button></div></div>`;
+    h += `<div class="card"><h2>🔒 إغلاق / فتح الكوبونات التسلسلية</h2>
+      <div class="row">
+        <input id="cpQ" placeholder="ابحث برقم الكوبون أو اسم صاحبه (مثال: 500-0007 أو أحمد)" value="${esc(cpFilterQ)}" oninput="filterCoupons()" style="flex:1">
+        <select id="cpStatus" style="max-width:180px" onchange="filterCoupons()">
+          <option value="">كل الحالات</option>
+          <option value="available"${cpFilterStatus === "available" ? " selected" : ""}>متاح</option>
+          <option value="partial"${cpFilterStatus === "partial" ? " selected" : ""}>متبقٍ جزئي</option>
+          <option value="redeemed"${cpFilterStatus === "redeemed" ? " selected" : ""}>مستبدل بالكامل</option>
+          <option value="disabled"${cpFilterStatus === "disabled" ? " selected" : ""}>مغلق</option>
+        </select></div>
+      <div class="row mt">
+        <select id="cpBulkSeries" style="max-width:180px"><option value="">كل السلاسل</option><option value="W">أبيض/جوان (W)</option><option value="P">بولي (P)</option></select>
+        <select id="cpBulkTier" style="max-width:140px"><option value="">كل الفئات</option><option value="200">200 ج</option><option value="300">300 ج</option><option value="500">500 ج</option></select>
+        <button class="btn small danger" onclick="bulkToggleCoupons(true)">🔒 إغلاق المحدد</button>
+        <button class="btn small green" onclick="bulkToggleCoupons(false)">🔓 فتح المحدد</button></div>
+      <p class="muted">الكوبون المغلق لا يُصرف ولا يُرسل حتى يُفتح تاني — والمستبدل والمصروف جزئيًا لا يُغلق.</p></div>`;
+  }
+  h += `<div class="card"><h2>الكوبونات</h2><div id="couponsList">${couponsListHTML(applyCouponFilter(ALL_COUPONS))}</div></div>`;
   return h;
 }
 async function createCoupon() {
@@ -345,12 +377,8 @@ async function deleteCoupon(id, code) {
   try { await api("DELETE", `/api/coupons/${id}`); showTab("coupons"); }
   catch (e) { alert(e.message); }
 }
-// بحث الكوبونات برقم/حالة — يقرأ الخانات ويعيد تحميل التبويب بالفلتر
-function applyCpFilter() {
-  cpFilterQ = ((document.getElementById("cpQ") || {}).value || "").trim();
-  cpFilterStatus = (document.getElementById("cpStatus") || {}).value || "";
-  showTab("coupons");
-}
+// بحث الكوبونات لحظي — يقرأ الخانات ويفلتر القايمة من غير إعادة تحميل
+function applyCpFilter() { filterCoupons(); }
 // إغلاق/فتح كوبون واحد (الأدمن فقط)
 async function toggleCoupon(id, code, isDisabled) {
   if (!confirm(`${isDisabled ? "فتح" : "إغلاق"} الكوبون ${code}؟`)) return;

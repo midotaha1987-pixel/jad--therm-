@@ -790,21 +790,28 @@ function seedSerialCoupons() {
 seedSerialCoupons();
 app.get("/api/coupons", auth, (req, res) => {
   const u = req.user;
-  // فلاتر اختيارية (لإدارة الكوبونات التسلسلية): q = جزء من الكود،
-  // status = available/partial/redeemed/disabled، limit = عدد النتائج (افتراضي 100، حد أقصى 500)
+  // فلاتر اختيارية (لإدارة الكوبونات التسلسلية): q = جزء من الكود أو اسم صاحب الكوبون
+  // أو تليفونه أو المنتج، status = available/partial/redeemed/disabled، limit = عدد النتائج (افتراضي 100، حد أقصى 500)
   const q = String(req.query.q || "").trim();
   const status = String(req.query.status || "").trim();
   const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 100));
+  const qDig = q.replace(/[٠-٩]/g, d => "٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/\D/g, "");
   const conds = [], params = [];
-  if (q) { conds.push("code LIKE ?"); params.push(`%${q}%`); }
-  if (status) { conds.push("status = ?"); params.push(status); }
+  if (q) {
+    const ors = ["coupons.code LIKE ?", "ow.name LIKE ?", "coupons.product LIKE ?"];
+    params.push(`%${q}%`, `%${q}%`, `%${q}%`);
+    if (qDig.length >= 3) { ors.push("ow.phone LIKE ?"); params.push(`%${qDig}%`); }
+    conds.push("(" + ors.join(" OR ") + ")");
+  }
+  if (status) { conds.push("coupons.status = ?"); params.push(status); }
+  const sel = "SELECT coupons.*, ow.name AS owner_name, ow.phone AS owner_phone FROM coupons LEFT JOIN users ow ON ow.id=coupons.owner_id";
   let rows;
   if (u.role === "admin") {
-    rows = db.prepare(`SELECT * FROM coupons ${conds.length ? "WHERE " + conds.join(" AND ") : ""} ORDER BY id DESC LIMIT ?`).all(...params, limit);
+    rows = db.prepare(`${sel} ${conds.length ? "WHERE " + conds.join(" AND ") : ""} ORDER BY coupons.id DESC LIMIT ?`).all(...params, limit);
   } else {
-    const scope = "(owner_id=? OR created_by=?)";
+    const scope = "(coupons.owner_id=? OR coupons.created_by=?)";
     const where = conds.length ? conds.join(" AND ") + " AND " + scope : scope;
-    rows = db.prepare(`SELECT * FROM coupons WHERE ${where} ORDER BY id DESC LIMIT ?`).all(...params, u.id, u.id, limit);
+    rows = db.prepare(`${sel} WHERE ${where} ORDER BY coupons.id DESC LIMIT ?`).all(...params, u.id, u.id, limit);
   }
   // زيادة التأخير الحالية لكل كوبون — لعرض المتبقي بعد التحويل بالنسبة مباشرة على الكارت
   res.json({ ok: true, coupons: rows.map(c => ({ ...c, tier: tierOf(c.value), bonus: delayBonus(c.created_at) })) });
