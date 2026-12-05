@@ -933,7 +933,7 @@ async function vUsers() {
     <button class="btn" onclick="addUser()">+ إضافة مستخدم</button></div>
     <div id="userEditBox" class="mt"></div>
     <table class="mt"><tr><th>الاسم</th><th>المستخدم</th><th>الدور</th><th>العنوان</th><th>التليفون</th><th>النقاط</th><th></th></tr>
-    ${r.users.map(u => `<tr><td>${esc(u.name)}</td><td>${esc(u.username)}</td><td>${ROLE_AR[u.role] || u.role}</td><td>${esc(u.address || "—")}</td><td>${esc(u.phone || "—")}</td><td>${fmt(u.points)}</td><td><button class="btn small" onclick="editUserForm(${u.id}, ${JSON.stringify(u.name)}, ${JSON.stringify(u.company || "")}, ${JSON.stringify(u.address || "")}, ${JSON.stringify(u.phone || "")})">تعديل</button></td></tr>`).join("")}</table></div>`;
+    ${r.users.map(u => `<tr><td>${esc(u.name)}</td><td>${esc(u.username)}</td><td>${ROLE_AR[u.role] || u.role}</td><td>${esc(u.address || "—")}</td><td>${esc(u.phone || "—")}</td><td>${fmt(u.points)}</td><td><button class="btn small" onclick="editUserForm(${u.id}, ${JSON.stringify(u.name)}, ${JSON.stringify(u.company || "")}, ${JSON.stringify(u.address || "")}, ${JSON.stringify(u.phone || "")})">تعديل</button> <button class="btn small" onclick="resetUserPwForm(${u.id}, ${JSON.stringify(u.name)}, ${JSON.stringify(u.username)}, ${JSON.stringify(u.phone || "")})">🔑 تغيير الباسورد</button></td></tr>`).join("")}</table></div>`;
 }
 async function addUser() {
   try { await api("POST", "/api/users", { username: $("#uUser").value, name: $("#uName").value, password: $("#uPass").value, role: $("#uRole").value }); showTab("users"); }
@@ -950,6 +950,23 @@ async function saveUserEdit(id) {
   try {
     await api("PUT", `/api/users/${id}`, { name: $("#euName").value, company: $("#euCompany").value, address: $("#euAddress").value, phone: $("#euPhone").value });
     alert("تم حفظ التعديلات ✅"); showTab("users");
+  } catch (e) { alert(e.message); }
+}
+// تغيير باسورد أي مستخدم — أدمن فقط، مربوط برقم تليفونه (Rony 2026-12-05)
+function resetUserPwForm(id, name, username, phone) {
+  $("#userEditBox").innerHTML = `<div class="card" style="background:#FFF4E0"><h3>🔑 تغيير باسورد ${esc(name)} (${esc(username)})</h3>
+    <p class="muted">لازم رقم التليفون يطابق الرقم المسجل للمستخدم — لو مش مسجل رقم، الرقم اللي هتكتبه هيتسجل له.</p>
+    <div class="row"><input id="rpPass" type="password" placeholder="كلمة المرور الجديدة (6 أحرف على الأقل)"><input id="rpPhone" value="${esc(phone)}" placeholder="رقم تليفون المستخدم"></div>
+    <div class="row mt"><button class="btn green" onclick="saveUserPwReset(${id}, ${JSON.stringify(username)}, ${JSON.stringify(name)})">💾 تغيير الباسورد</button></div>
+    <div id="rpMsg" class="mt"></div></div>`;
+  window.scrollTo(0, 0);
+}
+async function saveUserPwReset(id, username, name) {
+  const pw = $("#rpPass").value, phone = $("#rpPhone").value;
+  try {
+    await api("POST", `/api/users/${id}/password`, { password: pw, phone });
+    const text = `باسوردك الجديد في برنامج جاد ثيرم 🔑\nاسم المستخدم: ${username}\nكلمة المرور الجديدة: ${pw}`;
+    $("#rpMsg").innerHTML = `<div class="flag" style="background:#dff3e6">تم تغيير كلمة المرور ✅</div><div class="row mt"><a class="btn green" href="${waLink(phone, text)}" target="_blank">📲 ابعت الباسورد واتساب لـ${esc(name)}</a></div>`;
   } catch (e) { alert(e.message); }
 }
 

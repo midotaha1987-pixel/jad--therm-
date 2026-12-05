@@ -581,6 +581,25 @@ app.post("/api/users", auth, requireRole("admin"), (req, res) => {
   res.json({ ok: true, id });
 });
 // تعديل بيانات مستخدم (الاسم / الشركة / العنوان / التليفون) — أدمن فقط
+// إعادة تعيين كلمة مرور أي مستخدم — أدمن فقط، مربوط برقم تليفون المستخدم (Rony 2026-12-05):
+// الرقم المدخل لازم يطابق الرقم المسجل للمستخدم (بآخر 9 أرقام، فيقبل 01 / +20 / 20)؛
+// لو مفيش رقم مسجل للمستخدم، الرقم المدخل بيتسجل له. الباسورد الجديدة 6 أحرف على الأقل.
+app.post("/api/users/:id/password", auth, requireRole("admin"), (req, res) => {
+  const u = db.prepare("SELECT * FROM users WHERE id=?").get(req.params.id);
+  if (!u) return res.status(404).json({ ok: false, error: "المستخدم غير موجود" });
+  const { password, phone } = req.body || {};
+  if (!password || String(password).length < 6) return res.status(400).json({ ok: false, error: "كلمة المرور الجديدة 6 أحرف على الأقل" });
+  const norm = p => String(p || "").replace(/\D/g, "").slice(-9);
+  const given = norm(phone);
+  if (!given) return res.status(400).json({ ok: false, error: "اكتب رقم تليفون المستخدم" });
+  const stored = norm(u.phone);
+  if (stored && stored !== given) return res.status(400).json({ ok: false, error: "رقم التليفون غير مطابق لرقم المستخدم المسجل" });
+  const salt = crypto.randomBytes(16).toString("hex");
+  if (stored) db.prepare("UPDATE users SET password_hash=?, salt=? WHERE id=?").run(hashPassword(String(password), salt), salt, u.id);
+  else db.prepare("UPDATE users SET password_hash=?, salt=?, phone=? WHERE id=?").run(hashPassword(String(password), salt), salt, String(phone), u.id);
+  res.json({ ok: true });
+});
+
 app.put("/api/users/:id", auth, requireRole("admin"), (req, res) => {
   const u = db.prepare("SELECT * FROM users WHERE id=?").get(req.params.id);
   if (!u) return res.status(404).json({ ok: false, error: "المستخدم غير موجود" });
