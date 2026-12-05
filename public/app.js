@@ -403,6 +403,45 @@ function cardRowHTML(x) {
         : `<button class="btn small danger" onclick="freezeCard(${x.id})">🧊 تجميد</button>`) : ""}
     </div><div id="cardHistoryBox-${x.id}" class="mt"></div></div>`;
 }
+// بحث سريع في دليل كروت السباكين (Rony 2026-12-05): اكتب أي حاجة — اسم السباك أو
+// تليفونه أو اسم المستخدم أو رقم الكارت — والنتائج تظهر لحظيًا، ورقم الكارت أول حاجة.
+// الترتيب (تفضيلات): رقم كارت مطابق أولًا، ثم اسم يبدأ بالبحث، ثم تليفون، ثم اسم يحتوي البحث.
+let ALL_CARDS = [];
+function cardsListHTML(list) {
+  return list.map(x => cardRowHTML(x)).join("") || `<p class="muted">لا توجد كروت مطابقة</p>`;
+}
+function normDigits(s) {
+  return String(s || "").replace(/[٠-٩]/g, d => "٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/\D/g, "");
+}
+// توحيد رقم التليفون لصيغة 01XXXXXXXXX عشان البحث يقبل 01 / +20 / 20
+function canonPhone(s) {
+  let d = normDigits(s);
+  if (d.startsWith("00")) d = d.slice(2);
+  if (d.startsWith("20") && d.length === 12) d = "0" + d.slice(2);
+  return d;
+}
+function cardMatchScore(x, q) {
+  const name = (x.plumber?.name || "").trim();
+  const user = (x.plumber?.username || "").trim().toLowerCase();
+  const phone = canonPhone(x.plumber?.phone || "");
+  const code = (x.card_id || "").toUpperCase();
+  const qUp = q.toUpperCase();
+  const qDig = canonPhone(q);
+  if (code.includes(qUp)) return 0;
+  if (name.startsWith(q)) return 1;
+  if (qDig.length >= 3 && phone.includes(qDig)) return 2;
+  if (user && user.includes(q.toLowerCase())) return 3;
+  if (name.includes(q)) return 4;
+  return -1;
+}
+function filterCards() {
+  const q = ($("#cardSearch")?.value || "").trim();
+  const box = $("#cardsList");
+  if (!box) return;
+  if (!q) { box.innerHTML = cardsListHTML(ALL_CARDS); return; }
+  const scored = ALL_CARDS.map(x => [cardMatchScore(x, q), x]).filter(([s]) => s >= 0).sort((a, b) => a[0] - b[0]);
+  box.innerHTML = cardsListHTML(scored.map(([, x]) => x));
+}
 async function vCards() {
   let h = "";
   // صندوق المسح — للمحاسب/التاجر والأدمن والمندوب (الفني يشوف كارته هو بس تحت)
@@ -420,7 +459,11 @@ async function vCards() {
       <select id="newCardTech" style="max-width:260px">${techs.map(u => `<option value="${u.id}">${esc(u.name)} (${esc(u.phone || "بدون تليفون")})</option>`).join("")}</select>
       <button class="btn" onclick="createCard()">💳 إصدار كارت بلاستيك</button></div>
       <p class="muted">الكارت يتصدر مرة واحدة لكل سباك، ويبقى مقفول لحين شحنه من أول شغل يعتمده الأدمن.</p></div>`;
-    h += `<div class="card"><h2>كروت السباكين</h2>${cards.cards.map(x => cardRowHTML(x)).join("") || `<p class="muted">لا توجد كروت بعد</p>`}</div>`;
+    ALL_CARDS = cards.cards;
+    h += `<div class="card"><h2>🔍 بحث في دليل الكروت</h2>
+      <p class="muted">اكتب أي حاجة: اسم السباك أو تليفونه أو اسم المستخدم أو رقم الكارت — النتائج بتظهر لحظيًا، ورقم الكارت أول حاجة في كل نتيجة.</p>
+      <div class="row"><input id="cardSearch" placeholder="اسم / تليفون / اسم مستخدم / رقم كارت..." oninput="filterCards()" style="flex:1"></div></div>`;
+    h += `<div class="card"><h2>كروت السباكين</h2><div id="cardsList">${cardsListHTML(cards.cards)}</div></div>`;
   } else if (ME.role === "technician") {
     const r = await api("GET", "/api/cards/mine").catch(() => ({ card: null }));
     h += r.card ? `<div class="card"><h2>💳 كارتي</h2>${cardRowHTML(r.card)}</div>`
@@ -429,7 +472,11 @@ async function vCards() {
     h += `<div class="card"><h2>🧾 سجل صرفي</h2>${redemptionTableHTML(hist.redemptions)}</div>`;
   } else if (ME.role === "salesrep") {
     const cards = await api("GET", "/api/cards");
-    h += `<div class="card"><h2>كروت السباكين</h2>${cards.cards.map(x => cardRowHTML(x)).join("") || `<p class="muted">لا توجد كروت بعد</p>`}</div>`;
+    ALL_CARDS = cards.cards;
+    h += `<div class="card"><h2>🔍 بحث في دليل الكروت</h2>
+      <p class="muted">اكتب أي حاجة: اسم السباك أو تليفونه أو اسم المستخدم أو رقم الكارت — النتائج بتظهر لحظيًا، ورقم الكارت أول حاجة في كل نتيجة.</p>
+      <div class="row"><input id="cardSearch" placeholder="اسم / تليفون / اسم مستخدم / رقم كارت..." oninput="filterCards()" style="flex:1"></div></div>`;
+    h += `<div class="card"><h2>كروت السباكين</h2><div id="cardsList">${cardsListHTML(cards.cards)}</div></div>`;
   }
   return h;
 }
