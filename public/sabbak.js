@@ -19,7 +19,7 @@ const EST = {
 };
 function estimateRange(job, baths, nature, pipes, insulation) {
   // تأسيس: السعر بعد المعاينة فقط (لا نطاق تقديري) — تشطيب لسه على النطاقات
-  // القديمة لحين قرار روني. صيانة/تسريب: بعد المعاينة.
+  // القديمة لحين قرار صاحب التطبيق. صيانة/تسريب: بعد المعاينة.
   if (job === "tasiss" || job === "syana" || job === "tasreeb") return null;
   const b = Number(baths);
   if (b === 1 && nature) {
@@ -783,7 +783,7 @@ async function vAdmin() {
 
   <div class="card">
     <h2>شهادات ضمان «سباكك» (${certs.certificates.length})</h2>
-    <p class="muted small" style="margin:0 0 10px;line-height:1.8">بتطلع تلقائياً لما شغل تأسيس يخلص — سلسلة SBK-1001… (مش سلسلة شهادات جاد الورقية).</p>
+    <p class="muted small" style="margin:0 0 10px;line-height:1.8">بتطلع تلقائياً لما شغل تأسيس يخلص — سلسلة SBK-1001… (مش سلسلة الشهادات الورقية).</p>
     ${certs.certificates.length ? certs.certificates.map((c) => `
       <div class="offer">
         <div class="who">📜 ${esc(c.certificate_no)} — ${esc(c.plumber_name)}</div>
