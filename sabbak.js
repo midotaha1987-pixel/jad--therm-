@@ -105,7 +105,8 @@ function initSabbak(app, db, deps) {
       jobs_count INTEGER, rating_count INTEGER DEFAULT 0, created_at TEXT DEFAULT (datetime('now')));
     CREATE TABLE IF NOT EXISTS sabbak_portfolio (
       id INTEGER PRIMARY KEY AUTOINCREMENT, plumber_id INTEGER NOT NULL, job_title TEXT NOT NULL,
-      photo_path TEXT NOT NULL, sort_order INTEGER DEFAULT 0);
+      photo_path TEXT NOT NULL, sort_order INTEGER DEFAULT 0,
+      phase TEXT DEFAULT 'after', booking_id INTEGER);
     CREATE TABLE IF NOT EXISTS sabbak_requests (
       id INTEGER PRIMARY KEY AUTOINCREMENT, access_token TEXT NOT NULL, customer_name TEXT NOT NULL,
       job_type TEXT NOT NULL, area TEXT DEFAULT 'المحلة الكبرى', timing TEXT DEFAULT '',
@@ -122,6 +123,7 @@ function initSabbak(app, db, deps) {
       id INTEGER PRIMARY KEY AUTOINCREMENT, access_token TEXT NOT NULL, plumber_id INTEGER NOT NULL,
       customer_name TEXT NOT NULL, job_type TEXT NOT NULL, area TEXT DEFAULT 'المحلة الكبرى',
       day TEXT DEFAULT '', time_slot TEXT DEFAULT '', notes TEXT DEFAULT '',
+      request_id INTEGER, offer_id INTEGER, completed_at TEXT,
       status TEXT DEFAULT 'new', created_at TEXT DEFAULT (datetime('now')));
     CREATE TABLE IF NOT EXISTS sabbak_ratings (
       id INTEGER PRIMARY KEY AUTOINCREMENT, booking_id INTEGER NOT NULL, stars INTEGER NOT NULL,
@@ -132,7 +134,8 @@ function initSabbak(app, db, deps) {
       status TEXT DEFAULT 'pending', created_at TEXT DEFAULT (datetime('now')));
     CREATE TABLE IF NOT EXISTS sabbak_work_photos (
       id INTEGER PRIMARY KEY AUTOINCREMENT, plumber_id INTEGER NOT NULL, job_title TEXT NOT NULL,
-      file_path TEXT NOT NULL, status TEXT DEFAULT 'pending', created_at TEXT DEFAULT (datetime('now')));
+      file_path TEXT NOT NULL, status TEXT DEFAULT 'pending',
+      phase TEXT DEFAULT 'after', booking_id INTEGER, created_at TEXT DEFAULT (datetime('now')));
     CREATE TABLE IF NOT EXISTS sabbak_support (
       id INTEGER PRIMARY KEY AUTOINCREMENT, access_token TEXT NOT NULL, kind TEXT DEFAULT 'question',
       question TEXT NOT NULL, answer TEXT, status TEXT DEFAULT 'open',
@@ -166,6 +169,15 @@ function initSabbak(app, db, deps) {
     if (!oCols.includes("material")) db.exec("ALTER TABLE sabbak_offers ADD COLUMN material TEXT");
     const bCols = db.prepare("PRAGMA table_info(sabbak_bookings)").all().map(c => c.name);
     if (!bCols.includes("rating_prompted")) db.exec("ALTER TABLE sabbak_bookings ADD COLUMN rating_prompted INTEGER DEFAULT 0");
+    if (!bCols.includes("request_id")) db.exec("ALTER TABLE sabbak_bookings ADD COLUMN request_id INTEGER");
+    if (!bCols.includes("offer_id")) db.exec("ALTER TABLE sabbak_bookings ADD COLUMN offer_id INTEGER");
+    if (!bCols.includes("completed_at")) db.exec("ALTER TABLE sabbak_bookings ADD COLUMN completed_at TEXT");
+    const wCols = db.prepare("PRAGMA table_info(sabbak_work_photos)").all().map(c => c.name);
+    if (!wCols.includes("phase")) db.exec("ALTER TABLE sabbak_work_photos ADD COLUMN phase TEXT DEFAULT 'after'");
+    if (!wCols.includes("booking_id")) db.exec("ALTER TABLE sabbak_work_photos ADD COLUMN booking_id INTEGER");
+    const pfCols = db.prepare("PRAGMA table_info(sabbak_portfolio)").all().map(c => c.name);
+    if (!pfCols.includes("phase")) db.exec("ALTER TABLE sabbak_portfolio ADD COLUMN phase TEXT DEFAULT 'after'");
+    if (!pfCols.includes("booking_id")) db.exec("ALTER TABLE sabbak_portfolio ADD COLUMN booking_id INTEGER");
   } catch (e) { console.error("[sabbak] offers/bookings migration failed:", e.message); }
 
   // Seed once, from data/sabbak-seed.json (48 real plumbers + 53 real photos).
@@ -265,6 +277,15 @@ function initSabbak(app, db, deps) {
     return { ...cert, plumber_name: pl ? pl.name : "", coverage: certificateCoverage(cert, pl ? pl.name : "") };
   }
 
+  // Sticker number (fixed scheme — Rony 2026-12-09): SBK-<booking id, 4 digits>.
+  // NOTE: certificates are a different series (SBK-1001…) — the two only
+  // collide if bookings ever reach id 1001; flag it then, don't change now.
+  function stickerNumber(bookingId) { return "SBK-" + String(bookingId).padStart(4, "0"); }
+  function addYears(dateStr, years) {
+    const [y, m, d] = String(dateStr).slice(0, 10).split("-").map(Number);
+    return `${y + years}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  }
+
   // Admin gate: Jad admin JWT OR hidden-entry sabbak token. Rony is sole admin.
   function sabbakAdmin(req, res, next) {
     const h = req.headers.authorization || "";
@@ -295,6 +316,55 @@ function initSabbak(app, db, deps) {
     if (!row || !row.visible) return res.status(404).json({ ok: false, error: "سباك غير موجود" });
     const ratings = db.prepare("SELECT r.stars, r.comment, r.created_at FROM sabbak_ratings r JOIN sabbak_bookings b ON b.id=r.booking_id WHERE b.plumber_id=? ORDER BY r.id DESC").all(row.id);
     res.json({ ok: true, plumber: publicPlumber(row, true), ratings });
+  });
+
+  // Per-job public page (sticker QR → /sabbak.html?job=<booking id>).
+  // Shows exactly Rony's 5 items: plumber + stars, work date + materials,
+  // before/after photos, warranty (تأسيس + certificate only), and the
+  // «اطلب سباك معتمد» CTA lives client-side. No customer names, no phones,
+  // no notes/description (they can identify a home). Unknown id or a job
+  // whose plumber is bench/hidden → 404, never leak bench data.
+  app.get("/api/sabbak/jobs/:id", (req, res) => {
+    const bk = db.prepare("SELECT * FROM sabbak_bookings WHERE id=?").get(req.params.id);
+    if (!bk) return res.status(404).json({ ok: false, error: "الشغلانة غير موجودة" });
+    const pl = db.prepare("SELECT * FROM sabbak_plumbers WHERE id=?").get(bk.plumber_id);
+    if (!pl || !pl.visible) return res.status(404).json({ ok: false, error: "الشغلانة غير موجودة" });
+    const agg = db.prepare("SELECT COUNT(*) c, AVG(stars) a FROM sabbak_ratings r JOIN sabbak_bookings b ON b.id=r.booking_id WHERE b.plumber_id=?").get(pl.id);
+    let materials = null;
+    if (bk.offer_id) {
+      const o = db.prepare("SELECT material FROM sabbak_offers WHERE id=?").get(bk.offer_id);
+      if (o && o.material) materials = o.material;
+    }
+    const photos = db.prepare("SELECT photo_path, job_title, phase FROM sabbak_portfolio WHERE booking_id=? ORDER BY sort_order").all(bk.id);
+    const pub = (ph) => ({ url: ph.photo_path, job: publicPortfolioTitle(ph.job_title) });
+    const workDate = bk.completed_at ? String(bk.completed_at).slice(0, 10) : (bk.day || String(bk.created_at).slice(0, 10));
+    let warranty = null;
+    if (bk.job_type === "tasiss") {
+      const cert = certificateForBooking(bk.id);
+      if (cert) {
+        const starts = String(cert.issued_at).slice(0, 10);
+        warranty = { certificate_no: cert.certificate_no, starts_at: starts, ends_at: addYears(starts, 50) };
+      }
+    }
+    res.json({
+      ok: true,
+      job: {
+        id: bk.id, sticker_number: stickerNumber(bk.id),
+        job_type: bk.job_type, job_type_label: JOB_TYPES[bk.job_type],
+        area: bk.area, work_date: workDate, status: bk.status,
+        plumber: {
+          id: pl.id, name: pl.name, badge: pl.badge, area: pl.area,
+          rating_count: agg.c || 0,
+          rating_avg: agg.a == null ? null : Math.round(agg.a * 10) / 10,
+        },
+        materials,
+        photos: {
+          before: photos.filter(p => p.phase === "before").map(pub),
+          after: photos.filter(p => p.phase !== "before").map(pub),
+        },
+        warranty,
+      },
+    });
   });
 
   // Quote estimate (lookup table — same numbers the client shows).
@@ -350,8 +420,8 @@ function initSabbak(app, db, deps) {
     db.prepare("UPDATE sabbak_offers SET status='chosen' WHERE id=?").run(offer.id);
     db.prepare("UPDATE sabbak_offers SET status='not_chosen' WHERE request_id=? AND id!=?").run(rq.id, offer.id);
     const token = newToken();
-    const bk = db.prepare(`INSERT INTO sabbak_bookings (access_token,plumber_id,customer_name,job_type,area,day,time_slot,notes)
-      VALUES (?,?,?,?,?,?,?,?)`).run(token, offer.plumber_id, rq.customer_name, rq.job_type, rq.area, "", "", rq.description || "");
+    const bk = db.prepare(`INSERT INTO sabbak_bookings (access_token,plumber_id,customer_name,job_type,area,day,time_slot,notes,request_id,offer_id)
+      VALUES (?,?,?,?,?,?,?,?,?,?)`).run(token, offer.plumber_id, rq.customer_name, rq.job_type, rq.area, "", "", rq.description || "", rq.id, offer.id);
     res.json({ ok: true, booking_id: bk.lastInsertRowid, booking_token: token });
   });
 
@@ -430,6 +500,9 @@ function initSabbak(app, db, deps) {
     let certificate = null;
     if (st === "done") {
       db.prepare("UPDATE sabbak_bookings SET rating_prompted=1 WHERE id=?").run(bk.id);
+      // First completion date only — this is the job page's «تاريخ الشغل»
+      // and the warranty start for تأسيس (via the certificate's issued_at).
+      db.prepare("UPDATE sabbak_bookings SET completed_at=datetime('now') WHERE id=? AND completed_at IS NULL").run(bk.id);
       if (bk.job_type === "tasiss") { issueCertificate(bk); certificate = certificateForBooking(bk.id); }
     }
     res.json({ ok: true, certificate });
@@ -457,16 +530,27 @@ function initSabbak(app, db, deps) {
   });
 
   // Work-photo submission (demo plumber; admin approves before it shows).
+  // phase: 'before' | 'after' (default 'after'). booking_id (optional)
+  // ties the photo to one job so it shows on that job's sticker page —
+  // the booking must exist and belong to the demo plumber.
   app.post("/api/sabbak/work-photos", (req, res) => {
     const b = req.body || {};
     if (Number(b.plumber_id) !== DEMO_PLUMBER_ID) return res.status(403).json({ ok: false, error: "غير مسموح" });
+    const phase = String(b.phase || "after");
+    if (!["before", "after"].includes(phase)) return res.status(400).json({ ok: false, error: "المرحلة لازم تكون «قبل» أو «بعد»" });
+    let bookingId = null;
+    if (b.booking_id !== undefined && b.booking_id !== null && b.booking_id !== "") {
+      bookingId = Number(b.booking_id);
+      const bk = db.prepare("SELECT * FROM sabbak_bookings WHERE id=?").get(bookingId);
+      if (!bk || bk.plumber_id !== DEMO_PLUMBER_ID) return res.status(400).json({ ok: false, error: "الحجز غير موجود" });
+    }
     const data = String(b.photo_data || "");
     const m = data.match(/^data:image\/(jpeg|png);base64,([A-Za-z0-9+/=]+)$/);
     if (!m) return res.status(400).json({ ok: false, error: "ابعت صورة JPG أو PNG" });
     const buf = Buffer.from(m[2], "base64");
     if (buf.length > 1500000) return res.status(400).json({ ok: false, error: "الصورة كبيرة — أقل من 1.5 ميجا" });
-    const r = db.prepare("INSERT INTO sabbak_work_photos (plumber_id,job_title,file_path) VALUES (?,?,?)")
-      .run(DEMO_PLUMBER_ID, String(b.job_title || "شغل جديد").trim(), "pending-file");
+    const r = db.prepare("INSERT INTO sabbak_work_photos (plumber_id,job_title,file_path,phase,booking_id) VALUES (?,?,?,?,?)")
+      .run(DEMO_PLUMBER_ID, String(b.job_title || "شغل جديد").trim(), "pending-file", phase, bookingId);
     const file = path.join(UPLOADS_DIR, `sabbak-wp-${r.lastInsertRowid}.jpg`);
     fs.writeFileSync(file, buf);
     db.prepare("UPDATE sabbak_work_photos SET file_path=? WHERE id=?").run(file, r.lastInsertRowid);
@@ -657,8 +741,8 @@ function initSabbak(app, db, deps) {
       const pub = `/sabbak-photos/approved-${w.id}.jpg`;
       fs.copyFileSync(w.file_path, path.join(__dirname, "public", pub));
       const maxSort = db.prepare("SELECT COALESCE(MAX(sort_order),-1) m FROM sabbak_portfolio WHERE plumber_id=?").get(w.plumber_id).m;
-      db.prepare("INSERT INTO sabbak_portfolio (plumber_id,job_title,photo_path,sort_order) VALUES (?,?,?,?)")
-        .run(w.plumber_id, w.job_title, pub, maxSort + 1);
+      db.prepare("INSERT INTO sabbak_portfolio (plumber_id,job_title,photo_path,sort_order,phase,booking_id) VALUES (?,?,?,?,?,?)")
+        .run(w.plumber_id, w.job_title, pub, maxSort + 1, w.phase === "before" ? "before" : "after", w.booking_id ?? null);
     }
     res.json({ ok: true });
   });

@@ -35,6 +35,8 @@ function estimateRange(job, baths, nature, pipes, insulation) {
 
 let VIEW = "home";
 let PLUMBERS = null;
+let SCROLL_TO_REQ = false; // job page CTA «اطلب سباك معتمد» → home, scrolled to the request card
+function goRequest() { SCROLL_TO_REQ = true; show("home"); }
 let QB = { job: null, baths: null, nature: null, pipes: null, insulation: null };
 let TOKENS = JSON.parse(localStorage.getItem("sbk_tokens") || '{"requests":[],"bookings":[],"support":[]}');
 function saveTokens() { localStorage.setItem("sbk_tokens", JSON.stringify(TOKENS)); }
@@ -159,6 +161,7 @@ async function show(view, arg) {
     if (view === "home") await vHome();
     else if (view === "plumbers") await vPlumbers();
     else if (view === "profile") await vProfile(arg);
+    else if (view === "job") await vJob(arg);
     else if (view === "requests") await vRequests();
     else if (view === "bookings") await vBookings();
     else if (view === "support") await vSupport();
@@ -343,6 +346,10 @@ async function vHome() {
       $("#apName").value = ""; $("#apPhone").value = ""; $("#apSpec").value = "";
     } catch (e) { toast(e.message); }
   };
+  if (SCROLL_TO_REQ) {
+    SCROLL_TO_REQ = false;
+    setTimeout(() => { const el = document.getElementById("reqCard"); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); }, 80);
+  }
 }
 
 async function vPlumbers() {
@@ -427,6 +434,60 @@ async function vProfile(id) {
   };
 }
 
+/* ---------------- per-job page: sticker QR → ?job=<booking id> ----------------
+   Exactly Rony's 5 items: (1) plumber name + stars, (2) work date +
+   materials, (3) before/after photos, (4) warranty (تأسيس + certificate
+   only), (5) big «اطلب سباك معتمد» button. No customer names anywhere. */
+async function vJob(id) {
+  loading();
+  const j = await api("GET", "/api/sabbak/jobs/" + id);
+  const job = j.job;
+  const p = job.plumber;
+  const initial = (p.name || "?").trim().charAt(0);
+  const avg = p.rating_avg != null ? Math.round(p.rating_avg) : 0;
+  const stars = p.rating_count > 0
+    ? "★".repeat(avg) + "☆".repeat(5 - avg) + ` — ${p.rating_count} تقييم موثق`
+    : "☆☆☆☆☆ — لسه مفيش تقييمات موثقة";
+  const photoGrid = (list) => `<div class="portfolio-grid">${list.map((ph) => `<img src="${esc(ph.url)}" alt="" loading="lazy" onclick="openLb('${esc(ph.url)}')">`).join("")}</div>`;
+  $("#app").innerHTML = `
+  <div class="card">
+    <div class="small muted">ستيكر الشغلانة — ${esc(job.sticker_number)}</div>
+    <h2 class="mt">شغل ${esc(JOB_LABELS[job.job_type] || job.job_type)}</h2>
+    <div class="plumber" style="box-shadow:none;border:0;padding:14px 0 0">
+      <div class="avatar">${esc(initial)}</div>
+      <div class="info">
+        <b>${esc(p.name)}</b>${badgeHtml(p)}
+        <div class="meta">${esc(p.area)}</div>
+        <div class="qa">${stars}</div>
+      </div>
+    </div>
+    <div class="opt-label">تاريخ الشغل</div>
+    <div>${esc(job.work_date)}</div>
+    <div class="opt-label">الخامات اللي استخدمت</div>
+    <div>${job.materials ? esc(job.materials) : "بانتظار التأكيد"}</div>
+  </div>
+  <div class="card">
+    <h2>صور الشغل — قبل وبعد</h2>
+    <div class="opt-label">قبل الشغل</div>
+    ${job.photos.before.length ? photoGrid(job.photos.before) : `<p class="muted">لسه مفيش صور قبل الشغل.</p>`}
+    <div class="opt-label">بعد الشغل</div>
+    ${job.photos.after.length ? photoGrid(job.photos.after) : `<p class="muted">لسه مفيش صور بعد الشغل.</p>`}
+  </div>
+  ${job.warranty ? `<div class="card">
+    <h2>الضمان</h2>
+    <div class="cert-card">
+      <b>📜 شهادة ضمان «سباكك» — ${esc(job.warranty.certificate_no)}</b>
+      <div class="small">ضمان 50 سنة على التأسيس</div>
+      <div class="small">الضمان اتحاد إمتى: <b>${esc(job.warranty.starts_at)}</b></div>
+      <div class="small">الضمان بينتهي إمتى: <b>${esc(job.warranty.ends_at)}</b></div>
+    </div>
+  </div>` : ""}
+  <div class="card center">
+    <button class="btn aqua block" onclick="goRequest()">اطلب سباك معتمد</button>
+    <p class="small muted">الطلب مجاني — والسعر النهائي بعد المعاينة.</p>
+  </div>`;
+}
+
 async function vRequests() {
   loading();
   let mine = [];
@@ -496,6 +557,7 @@ async function vBookings() {
           <b>📜 شهادة ضمان «سباكك» — ${esc(b.certificate.certificate_no)}</b>
           <div class="small">${esc(b.certificate.coverage)}</div>
         </div>` : ""}
+        <div class="mt"><button class="btn ghost small" onclick="show('job', ${b.id})">صفحة الشغلانة (ستيكر ${"SBK-" + String(b.id).padStart(4, "0")})</button></div>
         ${b.status === "done" ? `
           <div class="rate-prompt">
             <h3>قيّم شغل السباك بالنجوم — تقييمك بيبني ملفه</h3>
@@ -675,6 +737,12 @@ async function vPlumberDemo() {
     <h2>صوري — شغلي</h2>
     ${(p.portfolio || []).map((g) => `<div class="opt-label">${esc(g.job)}</div><div class="portfolio-grid">${g.photos.map((u) => `<img src="${esc(u)}" loading="lazy" onclick="openLb('${esc(u)}')">`).join("")}</div>`).join("")}
     <div class="field"><label>عنوان الشغلانة</label><input id="wpJob" placeholder="مثال: تأسيس شقة في الشعبية"></div>
+    <div class="field"><label>الصورة دي قبل الشغل ولا بعده؟</label>
+      <select id="wpPhase"><option value="after">بعد الشغل</option><option value="before">قبل الشغل</option></select>
+    </div>
+    <div class="field"><label>اربطها بحجز (عشان تظهر في صفحة الشغلانة بتاعته)</label>
+      <select id="wpBk"><option value="">من غير حجز — صور الملف بس</option>${j.bookings.map((b) => `<option value="${b.id}">حجز #${b.id} — ${esc(b.job_type_label)} — ${esc(b.customer_name)}</option>`).join("")}</select>
+    </div>
     <div class="field"><label>صورة من شغلك</label><input id="wpFile" type="file" accept="image/jpeg,image/png"></div>
     <button class="btn block mt" id="wpSubmit">ابعت الصورة للموافقة</button>
     <p class="small muted">الصورة بتستنى موافقة الإدارة قبل ما تظهر في ملفك.</p>
@@ -691,7 +759,7 @@ async function vPlumberDemo() {
       r.readAsDataURL(f);
     });
     try {
-      await api("POST", "/api/sabbak/work-photos", { plumber_id: p.id, job_title: job, photo_data: data });
+      await api("POST", "/api/sabbak/work-photos", { plumber_id: p.id, job_title: job, photo_data: data, phase: $("#wpPhase").value, booking_id: $("#wpBk").value || null });
       toast("اتبعتت الصورة — مستنية موافقة الإدارة");
       show("plumber");
     } catch (e) { toast(e.message); }
@@ -834,6 +902,7 @@ async function vAdmin() {
     ${photos.photos.length ? photos.photos.map((w) => `
       <div class="offer">
         <div class="who">${esc(w.plumber_name)} — ${esc(w.job_title)}</div>
+        <div class="small muted">${w.phase === "before" ? "قبل الشغل" : "بعد الشغل"}${w.booking_id ? ` — حجز #${w.booking_id} (صفحة الشغلانة)` : " — صور الملف بس"}</div>
         <div class="small muted">الحالة: ${w.status === "pending" ? "مستنية" : w.status === "approved" ? "اتقبلت" : "اترفضت"}</div>
         <img data-wp="${w.id}" class="hidden" style="width:100%;border-radius:12px;margin-top:8px" alt="">
         ${w.status === "pending" ? `<div class="mt" style="display:flex;gap:8px">
@@ -925,14 +994,25 @@ async function delTask(id) {
   catch (e) { toast(e.message); }
 }
 
-/* ---------------- boot: deep link ?plumber=<id> ----------------
-   The QR on a founder plate opens /sabbak.html?plumber=<id> straight onto
-   that plumber's profile. The id is validated against the PUBLIC roster
-   only: unknown ids and bench (admin-only) plumbers fall back silently
-   to the home view — the page never 404s and no bench data ever leaks. */
+/* ---------------- boot: deep links ?job=<booking id> / ?plumber=<id> ----------------
+   The QR on a job sticker opens /sabbak.html?job=<id> straight onto that
+   job's page; the QR on a founder plate opens ?plumber=<id> onto the
+   plumber's profile. Both ids are validated against PUBLIC data only:
+   unknown ids and bench (admin-only) plumbers fall back silently to the
+   home view — the page never 404s and no bench data ever leaks. */
 (async function boot() {
-  let deepId = null;
-  try { deepId = Number(new URLSearchParams(window.location.search).get("plumber")); } catch {}
+  let deepJob = null, deepId = null;
+  try {
+    const q = new URLSearchParams(window.location.search);
+    deepJob = Number(q.get("job"));
+    deepId = Number(q.get("plumber"));
+  } catch {}
+  if (deepJob && Number.isInteger(deepJob) && deepJob > 0) {
+    try {
+      const j = await api("GET", "/api/sabbak/jobs/" + deepJob);
+      if (j && j.job) return show("job", deepJob);
+    } catch {}
+  }
   if (deepId && Number.isInteger(deepId) && deepId > 0) {
     try {
       const list = await getPlumbers();

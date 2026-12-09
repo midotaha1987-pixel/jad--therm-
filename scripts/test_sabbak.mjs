@@ -272,6 +272,64 @@ const coupons = await req("GET", "/api/coupons");
 check("GET /api/coupons responds (200 or auth-gated 401, not 404/500)",
   [200, 401].includes(coupons.status), `status=${coupons.status}`);
 
+// ---- K. Per-job sticker pages (Rony 2026-12-09): ?job=<booking id> ----
+// Booking 1 = the done تأسيس job from section E (offer material «مواسير بولي
+// معزولة», certificate SBK-1001, rated 5 stars). Booking 2 = syana done (E2).
+const TINY_PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+const todayUTC = new Date().toISOString().slice(0, 10);
+const badPhase = await req("POST", "/api/sabbak/work-photos", null, { plumber_id: 2, job_title: "اختبار", photo_data: TINY_PNG, phase: "wrong" });
+check("work-photo invalid phase → 400", badPhase.status === 400, `status=${badPhase.status}`);
+const badBk = await req("POST", "/api/sabbak/work-photos", null, { plumber_id: 2, job_title: "اختبار", photo_data: TINY_PNG, phase: "before", booking_id: 999999 });
+check("work-photo unknown booking → 400", badBk.status === 400, `status=${badBk.status}`);
+const wpB = await req("POST", "/api/sabbak/work-photos", null, { plumber_id: 2, job_title: "تأسيس شقة — قبل الشغل", photo_data: TINY_PNG, phase: "before", booking_id: choose.booking_id });
+check("work-photo before for booking 1 → ok", wpB.status === 200 && wpB.ok && wpB.id, `status=${wpB.status}`);
+const wpA = await req("POST", "/api/sabbak/work-photos", null, { plumber_id: 2, job_title: "تأسيس شقة — بعد الشغل", photo_data: TINY_PNG, phase: "after", booking_id: choose.booking_id });
+check("work-photo after for booking 1 → ok", wpA.status === 200 && wpA.ok && wpA.id, `status=${wpA.status}`);
+const apB = await req("POST", `/api/sabbak/admin/work-photos/${wpB.id}/status`, adminTok, { status: "approved" });
+check("admin approves before photo → ok", apB.status === 200 && apB.ok, `status=${apB.status}`);
+const apA = await req("POST", `/api/sabbak/admin/work-photos/${wpA.id}/status`, adminTok, { status: "approved" });
+check("admin approves after photo → ok", apA.status === 200 && apA.ok, `status=${apA.status}`);
+const job1 = await req("GET", `/api/sabbak/jobs/${choose.booking_id}`);
+check("job page 1 → 200", job1.status === 200 && job1.ok && job1.job, `status=${job1.status}`);
+const j1 = job1.job || {};
+check("job 1 sticker_number SBK-0001", j1.sticker_number === "SBK-0001", `got ${j1.sticker_number}`);
+check("job 1 plumber رضا رمضان + approved + 1 rating, avg 5",
+  j1.plumber?.name === "رضا رمضان" && j1.plumber?.badge === "approved" && j1.plumber?.rating_count === 1 && j1.plumber?.rating_avg === 5,
+  `got ${JSON.stringify(j1.plumber)}`);
+check("job 1 work_date = completion date (today UTC)", j1.work_date === todayUTC, `got ${j1.work_date} today=${todayUTC}`);
+check("job 1 materials from chosen offer", j1.materials === "مواسير بولي معزولة", `got ${j1.materials}`);
+check("job 1 before/after photos in order, approved URLs only",
+  j1.photos?.before?.length === 1 && j1.photos?.after?.length === 1
+    && j1.photos.before[0].url === "/sabbak-photos/approved-" + wpB.id + ".jpg"
+    && j1.photos.after[0].url === "/sabbak-photos/approved-" + wpA.id + ".jpg",
+  `got ${JSON.stringify(j1.photos)}`);
+check("job 1 warranty SBK-1001, starts today, ends +50 years",
+  j1.warranty?.certificate_no === "SBK-1001" && j1.warranty?.starts_at === todayUTC
+    && j1.warranty?.ends_at === `${Number(todayUTC.slice(0, 4)) + 50}${todayUTC.slice(4)}`,
+  `got ${JSON.stringify(j1.warranty)}`);
+check("job 1 body: no customer name / Rony number / wa.me / full phone",
+  !String(job1.raw).includes("عميل اختبار") && !hasRony(job1.raw) && !hasWa(job1.raw) && !fullPhoneRe.test(job1.raw));
+const job2 = await req("GET", `/api/sabbak/jobs/${bkS.id}`);
+check("job 2 (syana done) → 200, NO warranty, materials null",
+  job2.status === 200 && job2.job?.warranty === null && job2.job?.materials === null && job2.job?.sticker_number === "SBK-0002",
+  `got warranty=${JSON.stringify(job2.job?.warranty)} materials=${job2.job?.materials} sticker=${job2.job?.sticker_number}`);
+const bk3 = await req("POST", "/api/sabbak/bookings", null, { plumber_id: 2, customer_name: "عميل ثالث", job_type: "tasiss", area: "المحلة الكبرى", day: "2026-12-10" });
+check("direct tasiss booking 3 created", bk3.status === 200 && bk3.ok && bk3.id, `status=${bk3.status}`);
+const job3 = await req("GET", `/api/sabbak/jobs/${bk3.id}`);
+check("job 3 (not done) → work_date = scheduled day, NO warranty",
+  job3.status === 200 && job3.job?.work_date === "2026-12-10" && job3.job?.warranty === null,
+  `got work_date=${job3.job?.work_date} warranty=${JSON.stringify(job3.job?.warranty)}`);
+const job404 = await req("GET", "/api/sabbak/jobs/999999");
+check("job 999999 → 404", job404.status === 404, `status=${job404.status}`);
+const bkBench = await req("POST", "/api/sabbak/bookings", null, { plumber_id: 47, customer_name: "عميل مخفي", job_type: "syana", area: "المحلة الكبرى" });
+check("bench booking created via direct endpoint (pre-existing hole, noted in report)", bkBench.status === 200 && bkBench.ok && bkBench.id, `status=${bkBench.status}`);
+const jobBench = await req("GET", `/api/sabbak/jobs/${bkBench.id}`);
+check("bench plumber job page → 404 (no bench data leaks)", jobBench.status === 404, `status=${jobBench.status}`);
+const jsRes2 = await fetch(BASE + "/sabbak.js");
+const jsText2 = await jsRes2.text();
+check("sabbak.js: job deep link (?job=) + «اطلب سباك معتمد» CTA present",
+  jsText2.includes('q.get("job")') && jsText2.includes("اطلب سباك معتمد") && jsText2.includes("ستيكر الشغلانة"));
+
 console.log(`\nRESULT: ${passed} passed, ${failed} failed`);
 if (fails.length) console.log("FAILED:", fails.join(" | "));
 process.exit(failed ? 1 : 0);
