@@ -235,6 +235,23 @@ function initSabbak(app, db, deps) {
     db.prepare("UPDATE sabbak_plumbers SET badge='approved' WHERE id IN (5,2,33,46,16,3,23,35,44,38) AND badge != 'approved'").run();
   } catch (e) { console.error("[sabbak] founder migration failed:", e.message); }
 
+  // Migration (2026-12-09): new plumber Alaa Salama (Rony 2026-12-09
+  // 12:42 «ضيف فنى فلاتر اسمه علاء سلامة رقم تليفونه 01200141967»,
+  // specialty corrected 12:43 to «صيانة وتركيب فلاتر وصيانة تكييفات»,
+  // VISIBLE 12:43 «اظهره طبعا»). VISIBLE (not bench), badge pending —
+  // showing him is NOT badge approval; NOT a founder, NOT in the
+  // founders-only featured carousel. His specialty lives in phone_note
+  // (the only free-text field on the row; the admin view renders it).
+  // NOTE: AC maintenance is outside the app's job types
+  // (تأسيس/تشطيب/صيانة/تسريب) — recorded on his profile only; no new
+  // job type unless Rony asks. Idempotent: INSERT ... WHERE NOT EXISTS,
+  // so a second boot adds no duplicate row.
+  try {
+    db.prepare(`INSERT INTO sabbak_plumbers (id,name,phone,phone_status,phone_note,area,badge,visible,jad_core,jobs_count,rating_count)
+      SELECT 52,'علاء سلامة','01200141967','confirmed','صيانة وتركيب فلاتر وصيانة تكييفات','المحلة الكبرى','pending',1,0,NULL,0
+      WHERE NOT EXISTS (SELECT 1 FROM sabbak_plumbers WHERE id=52)`).run();
+  } catch (e) { console.error("[sabbak] alaa migration failed:", e.message); }
+
   // Migration (2026-12-09): accounts — anonymous requests/bookings/
   // support threads link to the account that owns them (account_id).
   // A logged-in customer creates rows already linked; a later register/
@@ -482,8 +499,8 @@ function initSabbak(app, db, deps) {
 
   // ---------------------------------------------------------- PUBLIC routes
   // Roster (masked phones only — never full numbers, never Jad).
-  // VISIBILITY RULE (Rony 2026-12-08 23:11): only visible=1 plumbers (20) reach
-  // customers; the other 28 are admin-only. Core plumbers sort first silently —
+  // VISIBILITY RULE (Rony 2026-12-08 23:11; Alaa added visible 2026-12-09 12:43):
+  // only visible=1 plumbers (21) reach customers; the other 31 are admin-only.
   // to customers they just look like the top / «سباك معتمد» plumbers.
   app.get("/api/sabbak/plumbers", (req, res) => {
     const rows = db.prepare("SELECT * FROM sabbak_plumbers WHERE visible=1 ORDER BY jad_core DESC, CASE WHEN badge='approved' THEN 0 ELSE 1 END, id").all();

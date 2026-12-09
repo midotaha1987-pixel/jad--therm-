@@ -46,10 +46,10 @@ const maskedRe = /^\d{3}••••••\d{2}$/;
 console.log("== سباكك — verification ==");
 console.log(`BASE=${BASE}`);
 
-// ---- A. Roster: exactly 20, core-first, masked, no leaks ----
+// ---- A. Roster: exactly 21, core-first, masked, no leaks ----
 const roster = await req("GET", "/api/sabbak/plumbers");
 check("roster 200 + ok", roster.status === 200 && roster.ok === true, `status=${roster.status}`);
-check("roster count exactly 20", roster.count === 20 && roster.plumbers?.length === 20, `count=${roster.count}`);
+check("roster count exactly 21", roster.count === 21 && roster.plumbers?.length === 21, `count=${roster.count}`);
 const CORE = new Set([2, 3, 5, 16, 23, 33, 35, 38, 44, 46]);
 const first10 = (roster.plumbers || []).slice(0, 10).map((p) => p.id);
 check("first 10 are the Jad-core 10", first10.length === 10 && first10.every((id) => CORE.has(id)), `first10=${first10}`);
@@ -222,12 +222,12 @@ check("admin overview without token → 401", noTok.status === 401, `status=${no
 {
   const ov = await req("GET", "/api/sabbak/admin/overview", adminTok);
   const c = ov.counts || {};
-  check("overview counts 51/20/31/10 core/53 photos",
-    ov.status === 200 && c.plumbers === 51 && c.visible_plumbers === 20 && c.hidden_plumbers === 31 && c.jad_core === 10 && c.portfolio_photos === 53,
+  check("overview counts 52/21/31/10 core/53 photos",
+    ov.status === 200 && c.plumbers === 52 && c.visible_plumbers === 21 && c.hidden_plumbers === 31 && c.jad_core === 10 && c.portfolio_photos === 53,
     `got ${JSON.stringify(c)}`);
   const admPl = await req("GET", "/api/sabbak/admin/plumbers", adminTok);
-  check("admin plumber list = 51 rows with full phones",
-    admPl.status === 200 && admPl.plumbers?.length === 51 && admPl.plumbers?.some((p) => fullPhoneRe.test(String(p.phone || ""))),
+  check("admin plumber list = 52 rows with full phones",
+    admPl.status === 200 && admPl.plumbers?.length === 52 && admPl.plumbers?.some((p) => fullPhoneRe.test(String(p.phone || ""))),
     `count=${admPl.plumbers?.length}`);
   const admSup = await req("GET", "/api/sabbak/admin/support", adminTok);
   check("admin support inbox has leak threads",
@@ -775,6 +775,48 @@ check("sabbak.js: account view + plumber workspace + admin bell + 60s poll",
   && jsText2.includes("60000") && jsText2.includes("plumber-claim") && jsText2.includes("/api/sabbak/me/requests"));
 check("sabbak.html: «حسابي» nav button present",
   htmlText.includes('data-nav="account"') && htmlText.includes("حسابي"));
+
+// ---- Q. Alaa Salama (Rony 2026-12-09 12:42-12:43) ----
+// «ضيف فنى فلاتر اسمه علاء سلامة رقم تليفونه 01200141967» — specialty
+// corrected to «صيانة وتركيب فلاتر وصيانة تكييفات» (filters + AC);
+// «اظهره طبعا» — VISIBLE, badge pending (showing ≠ approval), NOT a
+// founder, NOT in the featured carousel. AC maintenance is outside the
+// app's job types — recorded on his profile only (phone_note).
+const ALAA_SPEC = "صيانة وتركيب فلاتر وصيانة تكييفات";
+const seed52 = seed.plumbers.find((p) => p.id === 52);
+check("seed: 52 plumbers", seed.plumbers.length === 52, `got ${seed.plumbers.length}`);
+check("seed: id 52 is علاء سلامة, phone 01200141967, visible, badge pending, not founder",
+  seed52?.name === "علاء سلامة" && seed52?.phone === "01200141967" && seed52?.phone_status === "confirmed"
+    && seed52?.phone_note === ALAA_SPEC && seed52?.visible === 1 && seed52?.badge === "pending" && seed52?.jad_core === 0,
+  `got ${JSON.stringify(seed52)}`);
+const alaaPub = (roster.plumbers || []).find((p) => p.id === 52);
+check("roster: Alaa (52) is visible, badge pending, phone masked 012••••••67",
+  !!alaaPub && alaaPub.name === "علاء سلامة" && alaaPub.badge === "pending" && alaaPub.phone_masked === "012••••••67",
+  `got ${JSON.stringify(alaaPub)}`);
+const prof52 = await req("GET", "/api/sabbak/plumbers/52");
+check("profile 52 → 200 (visible, not bench), 0 photos",
+  prof52.status === 200 && prof52.plumber?.name === "علاء سلامة" && prof52.plumber?.photos_count === 0,
+  `status=${prof52.status} got ${JSON.stringify(prof52.plumber)}`);
+check("profile 52 body: no full phone / Rony / wa.me / جاد",
+  !fullPhoneRe.test(prof52.raw) && !hasRony(prof52.raw) && !hasWa(prof52.raw) && !hasJad(prof52.raw));
+check("featured still exactly the 10 founders (Alaa NOT in carousel)",
+  feat.count === 10 && !featIds.includes(52));
+const admPlumb = await req("GET", "/api/sabbak/admin/plumbers", adminTok);
+const alaaAdm = (admPlumb.plumbers || []).find((p) => p.id === 52);
+check("admin roster: 52 total; Alaa full phone, visible 1, badge pending, specialty in phone_note",
+  admPlumb.status === 200 && (admPlumb.plumbers || []).length === 52
+    && alaaAdm?.phone === "01200141967" && alaaAdm?.visible === 1 && alaaAdm?.badge === "pending"
+    && alaaAdm?.jad_core === 0 && alaaAdm?.phone_note === ALAA_SPEC,
+  `got total=${admPlumb.plumbers?.length} ${JSON.stringify(alaaAdm)}`);
+const noTokPlumb = await req("GET", "/api/sabbak/admin/plumbers");
+check("admin plumbers without token → 401", noTokPlumb.status === 401, `status=${noTokPlumb.status}`);
+const ov = await req("GET", "/api/sabbak/admin/overview", adminTok);
+check("admin overview counts: 52 plumbers, 21 visible, 31 hidden, 10 core, 12 approved (10 founders + Zizo + Ibrahim Shehab, approved-but-bench)",
+  ov.status === 200 && ov.counts?.plumbers === 52 && ov.counts?.visible_plumbers === 21
+    && ov.counts?.hidden_plumbers === 31 && ov.counts?.jad_core === 10 && ov.counts?.approved_plumbers === 12,
+  `got ${JSON.stringify(ov.counts)}`);
+check("sabbak.js: admin plumber rows show phone_note (specialty)",
+  jsText2.includes("p.phone_note"));
 
 console.log(`\nRESULT: ${passed} passed, ${failed} failed`);
 if (fails.length) console.log("FAILED:", fails.join(" | "));

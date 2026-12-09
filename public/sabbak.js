@@ -1372,12 +1372,13 @@ async function vAdmin() {
     <h2>السباكين — مين ظاهر للعملاء</h2>
     <p class="muted small" style="margin:0 0 10px;line-height:1.8">
       ظاهر للعملاء: <b>${c.visible_plumbers} من ${c.plumbers}</b> — النواة: <b>${c.jad_core} من 10</b> — المخفي (احتياطي): <b>${c.hidden_plumbers}</b>.<br>
-      الـ28 المخفيين محفوظين هنا بس — العملاء والسباكين مش بيشوفوهم خالص. علامة «★ نواة» دي لعينك انت بس، ومبتظهرش برّه الإدارة خالص. للعميل، النواة بيبانوا بس كأول سباكين معتمدين في القايمة.
+      الـ31 المخفيين محفوظين هنا بس — العملاء والسباكين مش بيشوفوهم خالص. علامة «★ نواة» دي لعينك انت بس، ومبتظهرش برّه الإدارة خالص. للعميل، النواة بيبانوا بس كأول سباكين معتمدين في القايمة.
     </p>
     ${plumbersFull.plumbers.map((p) => `
       <div class="offer">
         <div class="who">${esc(p.name)} ${p.jad_core ? '<span class="badge ok">★ نواة</span>' : ""} ${p.badge === "approved" ? '<span class="badge ok">✓ سباك معتمد</span>' : '<span class="badge wait">بانتظار الاعتماد</span>'}</div>
         <div class="small muted"><span style="direction:ltr">${esc(p.phone || "—")}</span> — ${esc(p.phone_status === "confirmed" ? "مؤكد" : p.phone_status === "unconfirmed" ? "يحتاج تأكيد" : "غير مقروء")} — صور شغل: ${p.photos_count}</div>
+        ${p.phone_note ? `<div class="small muted">${esc(p.phone_note)}</div>` : ""}
         <div class="mt" style="display:flex;gap:8px;flex-wrap:wrap">
           ${p.visible
             ? `<button class="btn aqua small" onclick="setPlumberFlag(${p.id}, 'visible', 0)">ظاهر للعملاء ✓ — اخفيه</button>`
