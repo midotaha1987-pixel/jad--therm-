@@ -157,9 +157,72 @@ async function getPlumbers() {
   return PLUMBERS;
 }
 
+/* ---------------- rotating «سباك معتمد» showcase (Rony 2026-12-09) --------
+   Ad-style hero carousel on home: one approved plumber per slide, fades
+   every 5s, pauses while the customer touches/swipes it, dots + arrows +
+   swipe. Tap the photo → his profile. «اطلب السباك ده» → direct request
+   to THAT plumber (the 37267f3 flow — his file grows). The first slide of
+   the day rotates (day-of-year % count) so nobody is pinned first forever.
+   Zero approved plumbers → no carousel at all (no empty box, no text). */
+let FEATURED = null;
+let FEAT_TIMER = null;
+let FEAT_IDX = 0;
+function stopFeatTimer() { if (FEAT_TIMER) { clearInterval(FEAT_TIMER); FEAT_TIMER = null; } }
+async function getFeatured() {
+  if (!FEATURED) {
+    try { const j = await api("GET", "/api/sabbak/featured"); FEATURED = j.featured || []; }
+    catch { FEATURED = []; }
+  }
+  return FEATURED;
+}
+function featSlide(f, i) {
+  const avg = f.rating_avg != null ? Math.round(f.rating_avg) : 0;
+  const stars = f.rating_count > 0 ? "★".repeat(avg) + "☆".repeat(5 - avg) : "☆☆☆☆☆";
+  const initial = (f.name || "?").trim().charAt(0);
+  const media = f.work_photo
+    ? `<img src="${esc(f.work_photo)}" alt="" loading="lazy">`
+    : `<div class="feat-nophoto"><span>${esc(initial)}</span></div>`;
+  return `<div class="feat-slide${i === 0 ? " on" : ""}" data-i="${i}">
+    <div class="feat-media" data-id="${f.id}">${media}</div>
+    <div class="feat-body">
+      <div class="feat-name"><b>${esc(f.name)}</b><span class="badge ok">✓ سباك معتمد</span></div>
+      <div class="feat-meta"><span class="stars-gold">${stars}</span>${f.rating_count > 0 ? ` — ${f.rating_count} تقييم موثق` : " — لسه مفيش تقييم"} • ${esc(f.area)}</div>
+      <button class="btn aqua feat-order" type="button" data-id="${f.id}" data-name="${esc(f.name)}">اطلب السباك ده</button>
+    </div>
+  </div>`;
+}
+function featShow(i) {
+  const slides = document.querySelectorAll("#featView .feat-slide");
+  const dots = document.querySelectorAll("#featDots .feat-dot");
+  if (!slides.length) return;
+  FEAT_IDX = ((i % slides.length) + slides.length) % slides.length;
+  slides.forEach((s, k) => s.classList.toggle("on", k === FEAT_IDX));
+  dots.forEach((d, k) => d.classList.toggle("on", k === FEAT_IDX));
+}
+function featRestart() {
+  stopFeatTimer();
+  if (!document.getElementById("featBox") || document.hidden) return;
+  FEAT_TIMER = setInterval(() => featShow(FEAT_IDX + 1), 5000);
+}
+function featStart() {
+  stopFeatTimer();
+  if (!document.getElementById("featBox")) return;
+  const n = document.querySelectorAll("#featView .feat-slide").length;
+  if (!n) return;
+  FEAT_IDX = Math.floor(Date.now() / 86400000) % n;
+  featShow(FEAT_IDX);
+  FEAT_TIMER = setInterval(() => featShow(FEAT_IDX + 1), 5000);
+}
+function featOrder(id, name) { DIRECT_JOB = { id, name }; goRequest(); }
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) stopFeatTimer();
+  else if (document.getElementById("featBox")) featRestart();
+});
+
 /* ---------------- views ---------------- */
 async function show(view, arg) {
   VIEW = view;
+  stopFeatTimer(); // the home carousel rotates only while home is on screen
   setNav(view);
   window.scrollTo(0, 0);
   try {
@@ -181,6 +244,7 @@ async function show(view, arg) {
 async function vHome() {
   loading();
   const plumbers = await getPlumbers();
+  const featured = await getFeatured();
   const approved = plumbers.filter((p) => p.badge === "approved");
   const photos = plumbers.reduce((s, p) => s + (p.photos_count || 0), 0);
   const top = plumbers.slice(0, 6);
@@ -189,7 +253,21 @@ async function vHome() {
   // Any other way into home is a general request to all 20 plumbers.
   let directPlumber = SCROLL_TO_REQ ? PENDING_DIRECT : null;
   PENDING_DIRECT = null;
+  // Rotating «سباك معتمد» showcase — one approved plumber per slide, ad-style.
+  // Zero approved plumbers → nothing renders (no empty box, no pending text).
+  const featHtml = featured.length ? `
+  <div class="feat" id="featBox" role="region" aria-label="سباكين معتمدين">
+    <div class="feat-viewport" id="featView">
+      ${featured.map((f, i) => featSlide(f, i)).join("")}
+    </div>
+    <button class="feat-arrow prev" type="button" id="featPrev" aria-label="السباك اللي قبله">›</button>
+    <button class="feat-arrow next" type="button" id="featNext" aria-label="السباك اللي بعده">‹</button>
+    <div class="feat-dots" id="featDots">
+      ${featured.map((f, i) => `<button type="button" class="feat-dot${i === 0 ? " on" : ""}" data-i="${i}" aria-label="السباك ${i + 1} من ${featured.length}"></button>`).join("")}
+    </div>
+  </div>` : "";
   $("#app").innerHTML = `
+  ${featHtml}
   <div class="hero">
     <h1>سباك معتمد، خامات معتمدة،<br>وضمان 50 سنة على التأسيس</h1>
     <p>الخامات المعتمدة فقط — مفيش اختيار تاني. شوف شغل السباك وصوره وتقييمه قبل ما تختار.</p>
@@ -296,6 +374,28 @@ async function vHome() {
     <button class="btn ghost" onclick="enterPlumberDemo()">دخول السباك (تجريبي)</button>
     <p class="small muted" style="margin:8px 0 0">عرض تجريبي لملف سباك واحد — رضا رمضان — للإدارة فقط.</p>
   </div>`;
+
+  // --- featured carousel wiring (arrows, dots, swipe, pause on touch) ---
+  if (featured.length) {
+    $("#featNext").onclick = () => { featShow(FEAT_IDX + 1); featRestart(); };
+    $("#featPrev").onclick = () => { featShow(FEAT_IDX - 1); featRestart(); };
+    document.querySelectorAll("#featDots .feat-dot").forEach((d) => (d.onclick = () => { featShow(Number(d.dataset.i)); featRestart(); }));
+    document.querySelectorAll(".feat-media").forEach((m) => (m.onclick = () => show("profile", Number(m.dataset.id))));
+    document.querySelectorAll(".feat-order").forEach((b) => (b.onclick = () => featOrder(Number(b.dataset.id), b.dataset.name)));
+    const view = $("#featView");
+    let sx = 0, sy = 0;
+    view.addEventListener("touchstart", (e) => {
+      sx = e.touches[0].clientX; sy = e.touches[0].clientY;
+      stopFeatTimer(); // pause while the customer touches/swipes it
+    }, { passive: true });
+    view.addEventListener("touchend", (e) => {
+      const dx = e.changedTouches[0].clientX - sx;
+      const dy = e.changedTouches[0].clientY - sy;
+      if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) featShow(FEAT_IDX + (dx < 0 ? 1 : -1)); // swipe left = next (RTL)
+      featRestart();
+    }, { passive: true });
+    featStart();
+  }
 
   // --- quote builder wiring ---
   const paint = () => {

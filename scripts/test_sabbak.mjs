@@ -406,6 +406,63 @@ check("admin restores plumber 5 visible", show5.status === 200 && show5.ok, `sta
 check("sabbak.js: direct-request UI (بتطلب + direct_plumber_id + طلب مباشر ليك)",
   jsText2.includes("بتطلب:") && jsText2.includes("direct_plumber_id") && jsText2.includes("طلب مباشر ليك"));
 
+// ---- M. Rotating «سباك معتمد» showcase (Rony 2026-12-09) ----
+const feat = await req("GET", "/api/sabbak/featured");
+check("featured → 200 + exactly the 3 approved+visible plumbers",
+  feat.status === 200 && feat.ok && feat.count === 3 && feat.featured?.length === 3,
+  `status=${feat.status} count=${feat.count} ids=${JSON.stringify(feat.featured?.map((f) => f.id))}`);
+const featIds = (feat.featured || []).map((f) => f.id);
+check("featured ids are exactly [2, 48, 46] (photo plumbers first, most photos first)",
+  JSON.stringify(featIds) === JSON.stringify([2, 48, 46]), `got ${JSON.stringify(featIds)}`);
+check("featured excludes the bench approved plumber (Ibrahim Shehab, 47)",
+  !featIds.includes(47) && !(feat.featured || []).some((f) => String(f.name).includes("شهاب")));
+check("featured excludes unbadged visible plumbers (e.g. Mahmoud 5)",
+  !featIds.includes(5));
+check("featured entries carry no phone at all (not even masked)",
+  (feat.featured || []).every((f) => f.phone === undefined && f.phone_masked === undefined));
+check("featured body: no جاد / Rony / wa.me / full phone",
+  !hasJad(feat.raw) && !hasRony(feat.raw) && !hasWa(feat.raw) && !fullPhoneRe.test(feat.raw));
+check("featured entries have name + badge approved + area + photos + stars shape",
+  (feat.featured || []).every((f) => f.name && f.badge === "approved" && f.area
+    && typeof f.photos_count === "number" && typeof f.rating_count === "number"
+    && (f.rating_avg === null || typeof f.rating_avg === "number")
+    && (f.work_photo === null || typeof f.work_photo === "string")));
+check("featured work photos: Reda 35+2 approved test photos, Zizo 8, Mohsen 4 — each slide has a real photo",
+  (feat.featured || []).every((f) => typeof f.work_photo === "string" && f.work_photo.startsWith("/sabbak-photos/"))
+    && feat.featured?.find((f) => f.id === 2)?.photos_count === 37 // 35 seed + 2 approved test photos from section K
+    && feat.featured?.find((f) => f.id === 48)?.photos_count === 8
+    && feat.featured?.find((f) => f.id === 46)?.photos_count === 4,
+  `got ${JSON.stringify(feat.featured?.map((f) => [f.id, f.photos_count, f.work_photo]))}`);
+// A slide's «اطلب» is the direct-request flow: a direct request to the
+// featured plumber (Mohsen, 46) is accepted and hidden from open-requests.
+const drMoh = await req("POST", "/api/sabbak/requests", null, {
+  customer_name: "عميل مباشر", job_type: "syana", description: "حنفية بتنقط", direct_plumber_id: 46,
+});
+check("direct request to featured plumber Mohsen (46) → 200",
+  drMoh.status === 200 && drMoh.ok && drMoh.direct_plumber_id === 46, `status=${drMoh.status}`);
+const open3 = await req("GET", "/api/sabbak/open-requests");
+check("direct-to-Mohsen request hidden from open-requests",
+  open3.status === 200 && !open3.requests?.some((r) => r.id === drMoh.id));
+// Empty-approved case: hide all three approved plumbers → featured is an
+// empty list (client hides the carousel — no empty box, no pending text).
+for (const id of [2, 46, 48]) {
+  const h = await req("POST", `/api/sabbak/admin/plumbers/${id}/flags`, adminTok, { visible: 0 });
+  check(`admin hides approved plumber ${id} (empty-case setup)`, h.status === 200 && h.ok, `status=${h.status}`);
+}
+const featEmpty = await req("GET", "/api/sabbak/featured");
+check("featured with zero approved+visible → empty list",
+  featEmpty.status === 200 && featEmpty.ok && featEmpty.count === 0 && Array.isArray(featEmpty.featured) && featEmpty.featured.length === 0,
+  `got count=${featEmpty.count}`);
+for (const id of [2, 46, 48]) {
+  const s = await req("POST", `/api/sabbak/admin/plumbers/${id}/flags`, adminTok, { visible: 1 });
+  check(`admin restores approved plumber ${id} visible`, s.status === 200 && s.ok, `status=${s.status}`);
+}
+const featBack = await req("GET", "/api/sabbak/featured");
+check("featured back to 3 after restore",
+  featBack.status === 200 && featBack.count === 3, `got ${featBack.count}`);
+check("sabbak.js: featured carousel (auto-rotate, dots, swipe, direct order)",
+  jsText2.includes("/api/sabbak/featured") && jsText2.includes("featShow") && jsText2.includes("feat-dot") && jsText2.includes("featOrder"));
+
 console.log(`\nRESULT: ${passed} passed, ${failed} failed`);
 if (fails.length) console.log("FAILED:", fails.join(" | "));
 process.exit(failed ? 1 : 0);

@@ -322,6 +322,31 @@ function initSabbak(app, db, deps) {
     res.json({ ok: true, plumber: publicPlumber(row, true), ratings });
   });
 
+  // Featured carousel (Rony 2026-12-09): rotating «سباك معتمد» showcase on
+  // the home view — ad-style, one approved plumber per slide. ONLY
+  // badge-approved AND visible plumbers; bench/hidden and unbadged never
+  // appear. Photo plumbers first (most verified work photos), then the rest.
+  // No phone at all here (not even masked — the carousel needs no phone).
+  app.get("/api/sabbak/featured", (req, res) => {
+    const rows = db.prepare(`
+      SELECT p.*,
+        (SELECT COUNT(*) FROM sabbak_portfolio WHERE plumber_id=p.id) AS photos_count,
+        (SELECT photo_path FROM sabbak_portfolio WHERE plumber_id=p.id ORDER BY sort_order LIMIT 1) AS work_photo
+      FROM sabbak_plumbers p WHERE p.visible=1 AND p.badge='approved'
+      ORDER BY photos_count DESC, p.id ASC`).all();
+    const out = rows.map((r) => {
+      const agg = db.prepare("SELECT COUNT(*) c, AVG(stars) a FROM sabbak_ratings r JOIN sabbak_bookings b ON b.id=r.booking_id WHERE b.plumber_id=?").get(r.id);
+      return {
+        id: r.id, name: r.name, badge: r.badge, area: r.area,
+        rating_count: agg.c || 0,
+        rating_avg: agg.a == null ? null : Math.round(agg.a * 10) / 10,
+        photos_count: r.photos_count || 0,
+        work_photo: r.work_photo || null,
+      };
+    });
+    res.json({ ok: true, count: out.length, featured: out });
+  });
+
   // Per-job public page (sticker QR → /sabbak.html?job=<booking id>).
   // Shows exactly Rony's 5 items: plumber + stars, work date + materials,
   // before/after photos, warranty (تأسيس + certificate only), and the
