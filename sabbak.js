@@ -56,17 +56,17 @@ const OFFICE_FIGURES = {
 
 // Verified HomeRun estimate ranges (EGP) — lookup table, NOT a formula.
 // The ranges wobble (2 baths min < 1 bath min): historical averages.
-// تشطيب ONLY still uses them (Rony's decision pending); تأسيس returns null
-// («السعر بعد المعاينة») — no invented prices.
+// RETIRED 2026-12-09 (Rony: تشطيب «بعد المعاينة»): ALL job types now return
+// null («السعر بعد المعاينة») — no invented prices. Table kept for reference only.
 const ESTIMATE = {
   base: [2000, 37500],
   baths: { 1: [3750, 12000], 2: [3350, 12000], 3: [800, 30000], 4: [2000, 37500], 5: [700, 65000] },
   oneBath: { "new": [3750, 18000], update: [3500, 10000], other_exposed_noinsul: [4500, 6000] },
 };
 function sabbakEstimate(jobType, bathrooms, nature, pipes, insulation) {
-  // No numeric range for تأسيس / صيانة / كشف تسريب: price after inspection only.
-  // تشطيب keeps the old HomeRun ranges until Rony decides otherwise.
-  if (jobType === "tasiss" || jobType === "syana" || jobType === "tasreeb") return null;
+  // No numeric range for ANY job type (Rony 2026-12-09: تشطيب «بعد المعاينة»
+  // like تأسيس / صيانة / تسريب): price after inspection only.
+  if (jobType === "tasiss" || jobType === "tashteeb" || jobType === "syana" || jobType === "tasreeb") return null;
   const b = Number(bathrooms);
   if (b === 1 && nature) {
     if (nature === "new") return ESTIMATE.oneBath["new"];

@@ -18,9 +18,9 @@ const EST = {
   oneBath: { "new": [3750, 18000], update: [3500, 10000], other_exposed_noinsul: [4500, 6000] },
 };
 function estimateRange(job, baths, nature, pipes, insulation) {
-  // تأسيس: السعر بعد المعاينة فقط (لا نطاق تقديري) — تشطيب لسه على النطاقات
-  // القديمة لحين قرار صاحب التطبيق. صيانة/تسريب: بعد المعاينة.
-  if (job === "tasiss" || job === "syana" || job === "tasreeb") return null;
+  // كل أنواع الشغل: السعر بعد المعاينة فقط (لا نطاق تقديري) — قرار روني
+  // 2026-12-09: التشطيب «بعد المعاينة» زي التأسيس والصيانة والتسريب.
+  if (job === "tasiss" || job === "tashteeb" || job === "syana" || job === "tasreeb") return null;
   const b = Number(baths);
   if (b === 1 && nature) {
     if (nature === "new") return EST.oneBath["new"];

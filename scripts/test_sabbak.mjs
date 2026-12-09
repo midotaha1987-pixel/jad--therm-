@@ -86,11 +86,11 @@ for (const body of [
     e.status === 200 && e.min === null && e.max === null && e.label === "السعر بعد المعاينة",
     `got min=${e.min} max=${e.max} label=${e.label}`);
 }
-// تشطيب: still on the old HomeRun ranges (Rony's decision pending — SAY SO).
+// تشطيب: «بعد المعاينة» زي التأسيس (قرار روني 2026-12-09) — لا نطاق رقمي.
 const estTash = await req("POST", "/api/sabbak/estimate", null, { job_type: "tashteeb", bathrooms: 2 });
-check("estimate tashteeb/2 still ranged 3350–12000 (Rony decision pending)",
-  estTash.status === 200 && estTash.min === 3350 && estTash.max === 12000,
-  `got ${estTash.min}–${estTash.max}`);
+check("estimate tashteeb/2 → null + «السعر بعد المعاينة» (Rony 2026-12-09)",
+  estTash.status === 200 && estTash.min === null && estTash.max === null && estTash.label === "السعر بعد المعاينة",
+  `got min=${estTash.min} max=${estTash.max} label=${estTash.label}`);
 for (const jt of ["syana", "tasreeb"]) {
   const e = await req("POST", "/api/sabbak/estimate", null, { job_type: jt, bathrooms: 1 });
   check(`estimate ${jt} → null + «السعر بعد المعاينة»`,
