@@ -1,0 +1,936 @@
+{
+ "version": 1,
+ "note": "Seed for سباكك — 51 plumbers: 48 from Rony's PDF (32) + paper list + Zizo (VCF), plus 3 Rony named 2026-12-08 23:21 who are NOT in those lists (Maghazi, Mostafa El-Khammari, El-Sayed) — own entries, phone null/TBD, never invented, never another plumber's phone. Phones live server-side only; public views get masked phones. VISIBILITY — RONY'S FINAL LIST (2026-12-08 23:11-23:21; replaces the earlier default): only these 20 visible to customers; the other 31 stay saved in the app, admin-only (bench/reserve). Jad-core 10 (ADMIN VIEW ONLY — never shown to customers/plumbers): رضا رمضان، عبد الله عابدين، محمود النبوى، طارق حالوة، السعيد العفيفى، أحمد السيد، محمد عقر، خالد شرع، محمد حمص، عم محسن. Other visible 10: محمد الرجبى، زيزو السباك، ايمن العايق، ابراهيم ابو نار، طه سباك، محمد غازى سباك علو، مغازى السباك (phone TBD)، اشرف زلط، مصطفى الخمارى (phone TBD)، السيد السباك (phone TBD). NAME CORRECTIONS from re-reading the paper photo (rows 1-20): id 41 is ابراهيم ابو نار (row 16, phone 01221207429 — earlier misread as ابو غانم); id 24 is محمد غازى سباك علو (phone 01099107523) — a DIFFERENT person from مغازى السباك (Rony 23:19). PHOTOS PENDING: Rony will send Ashraf Zalat's work photos later; Ahmed El-Sayed's photos still pending. PHOTO COUNTS — OPEN DISCREPANCY (daily log 2026-12-08): earlier record (preview builder): Reda 34 (21 Ashraf + 13 Masad), Ibrahim 5, Mohsen 20, Zizo 19. Audit of the actual uploads found: Reda Ashraf 23 (2 files the builder missed: image/6e/6e3b4538c1b0e5c0edf10ee52777f0d265874abe5a066458d168869317bed098.jpg and image/13/133976ac7109b5d1a304facad3f9c2943e21ca0433e4dbf8b10341221de39348.jpg), Masad 12 (12 files listed in the log), Ibrahim 6 (6 files listed in the log); Mohsen/Zizo: only 4/8 timing-confirmed on disk vs 20/19 claimed — the rest exist only in the preview's asset store. Seeded portfolio = the 53 timing-confirmed files on disk; the count question stays OPEN pending review — counts were NOT changed unilaterally.",
+ "plumbers": [
+  {
+   "id": 1,
+   "name": "محمد فرج",
+   "phone": "01200957339",
+   "phone_status": "confirmed",
+   "phone_note": "",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 0,
+   "visible": 0
+  },
+  {
+   "id": 2,
+   "name": "رضا رمضان",
+   "phone": "01065128774",
+   "phone_status": "confirmed",
+   "phone_note": "",
+   "area": "المحلة الكبرى",
+   "badge": "approved",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 1,
+   "visible": 1
+  },
+  {
+   "id": 3,
+   "name": "عبد الله عابدين",
+   "phone": "01097140437",
+   "phone_status": "confirmed",
+   "phone_note": "",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 1,
+   "visible": 1
+  },
+  {
+   "id": 4,
+   "name": "ابراهيم ابو احمد",
+   "phone": "01228354566",
+   "phone_status": "confirmed",
+   "phone_note": "",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 0,
+   "visible": 0
+  },
+  {
+   "id": 5,
+   "name": "محمود النبوى",
+   "phone": "01119702044",
+   "phone_status": "confirmed",
+   "phone_note": "",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 1,
+   "visible": 1
+  },
+  {
+   "id": 6,
+   "name": "محمد منصور",
+   "phone": "01113378268",
+   "phone_status": "confirmed",
+   "phone_note": "",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 0,
+   "visible": 0
+  },
+  {
+   "id": 7,
+   "name": "اسماعيل عبد المعبود",
+   "phone": "01221500546",
+   "phone_status": "confirmed",
+   "phone_note": "",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 0,
+   "visible": 0
+  },
+  {
+   "id": 8,
+   "name": "احمد زغلول",
+   "phone": "01097642000",
+   "phone_status": "confirmed",
+   "phone_note": "",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 0,
+   "visible": 0
+  },
+  {
+   "id": 9,
+   "name": "احمد رأفت",
+   "phone": "01229988150",
+   "phone_status": "confirmed",
+   "phone_note": "",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 0,
+   "visible": 0
+  },
+  {
+   "id": 10,
+   "name": "على شاهين",
+   "phone": "01044257560",
+   "phone_status": "confirmed",
+   "phone_note": "",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 0,
+   "visible": 0
+  },
+  {
+   "id": 11,
+   "name": "حمادة الحنفى",
+   "phone": "01220085526",
+   "phone_status": "confirmed",
+   "phone_note": "",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 0,
+   "visible": 0
+  },
+  {
+   "id": 12,
+   "name": "مصطفى الصعيدى",
+   "phone": "01142399360",
+   "phone_status": "confirmed",
+   "phone_note": "",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 0,
+   "visible": 0
+  },
+  {
+   "id": 13,
+   "name": "احمد عسلية",
+   "phone": "01280774276",
+   "phone_status": "confirmed",
+   "phone_note": "",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 0,
+   "visible": 0
+  },
+  {
+   "id": 14,
+   "name": "اشرف حسن",
+   "phone": "01065205306",
+   "phone_status": "confirmed",
+   "phone_note": "",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 0,
+   "visible": 0
+  },
+  {
+   "id": 15,
+   "name": "مسعد المعصراوى",
+   "phone": "01094811608",
+   "phone_status": "confirmed",
+   "phone_note": "",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 0,
+   "visible": 0
+  },
+  {
+   "id": 16,
+   "name": "طارق حالوة سباك",
+   "phone": "01204497608",
+   "phone_status": "confirmed",
+   "phone_note": "",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 1,
+   "visible": 1
+  },
+  {
+   "id": 17,
+   "name": "حسين المنسى",
+   "phone": "01017259975",
+   "phone_status": "confirmed",
+   "phone_note": "",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 0,
+   "visible": 0
+  },
+  {
+   "id": 18,
+   "name": "محمد بسيونى",
+   "phone": "01065375905",
+   "phone_status": "confirmed",
+   "phone_note": "",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 0,
+   "visible": 0
+  },
+  {
+   "id": 19,
+   "name": "مصطفى البدراوى",
+   "phone": "01224149003",
+   "phone_status": "confirmed",
+   "phone_note": "",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 0,
+   "visible": 0
+  },
+  {
+   "id": 20,
+   "name": "هانى البسه",
+   "phone": "01224009681",
+   "phone_status": "confirmed",
+   "phone_note": "",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 0,
+   "visible": 0
+  },
+  {
+   "id": 21,
+   "name": "عم صبحى",
+   "phone": "01064948776",
+   "phone_status": "confirmed",
+   "phone_note": "",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 0,
+   "visible": 0
+  },
+  {
+   "id": 22,
+   "name": "طارق حامد",
+   "phone": "01013491914",
+   "phone_status": "confirmed",
+   "phone_note": "",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 0,
+   "visible": 0
+  },
+  {
+   "id": 23,
+   "name": "السعيد العفيفى",
+   "phone": "01013722190",
+   "phone_status": "confirmed",
+   "phone_note": "",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 1,
+   "visible": 1
+  },
+  {
+   "id": 24,
+   "name": "محمد غازى سباك علو",
+   "phone": "01099107523",
+   "phone_status": "confirmed",
+   "phone_note": "",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 0,
+   "visible": 1
+  },
+  {
+   "id": 25,
+   "name": "محمد صبحى",
+   "phone": "01220679728",
+   "phone_status": "confirmed",
+   "phone_note": "",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 0,
+   "visible": 0
+  },
+  {
+   "id": 26,
+   "name": "طه سباك",
+   "phone": "01004285229",
+   "phone_status": "confirmed",
+   "phone_note": "",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 0,
+   "visible": 1
+  },
+  {
+   "id": 27,
+   "name": "مختار ابو فاطمة",
+   "phone": "01274973976",
+   "phone_status": "confirmed",
+   "phone_note": "",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 0,
+   "visible": 0
+  },
+  {
+   "id": 28,
+   "name": "ايمن العايق",
+   "phone": "01061578930",
+   "phone_status": "confirmed",
+   "phone_note": "",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 0,
+   "visible": 1
+  },
+  {
+   "id": 29,
+   "name": "محمد ياقوت",
+   "phone": "01093227779",
+   "phone_status": "confirmed",
+   "phone_note": "",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 0,
+   "visible": 0
+  },
+  {
+   "id": 30,
+   "name": "اشرف زلط",
+   "phone": "01229195760",
+   "phone_status": "confirmed",
+   "phone_note": "",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 0,
+   "visible": 1
+  },
+  {
+   "id": 31,
+   "name": "اسامة نصر",
+   "phone": "01224562506",
+   "phone_status": "confirmed",
+   "phone_note": "",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 0,
+   "visible": 0
+  },
+  {
+   "id": 32,
+   "name": "الحاج / احمد",
+   "phone": "01017578930",
+   "phone_status": "confirmed",
+   "phone_note": "",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 0,
+   "visible": 0
+  },
+  {
+   "id": 33,
+   "name": "احمد السيد",
+   "phone": "01155440609",
+   "phone_status": "confirmed",
+   "phone_note": "",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 1,
+   "visible": 1
+  },
+  {
+   "id": 34,
+   "name": "صلاح المنسوب",
+   "phone": "01127528737",
+   "phone_status": "unconfirmed",
+   "phone_note": "مقروء من خط اليد — للتأكيد",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 0,
+   "visible": 0
+  },
+  {
+   "id": 35,
+   "name": "محمد عقر",
+   "phone": "01011202956",
+   "phone_status": "confirmed",
+   "phone_note": "",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 1,
+   "visible": 1
+  },
+  {
+   "id": 36,
+   "name": "محمد صلاح المنسوب",
+   "phone": "01065036869",
+   "phone_status": "unconfirmed",
+   "phone_note": "مقروء من خط اليد — للتأكيد",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 0,
+   "visible": 0
+  },
+  {
+   "id": 37,
+   "name": "محمد الرجبى",
+   "phone": "01009250890",
+   "phone_status": "unconfirmed",
+   "phone_note": "الرقم يحتاج تأكيد",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 0,
+   "visible": 1
+  },
+  {
+   "id": 38,
+   "name": "خالد شرع",
+   "phone": "01013156679",
+   "phone_status": "confirmed",
+   "phone_note": "",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 1,
+   "visible": 1
+  },
+  {
+   "id": 39,
+   "name": "على سباك",
+   "phone": "01044257506",
+   "phone_status": "confirmed",
+   "phone_note": "",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 0,
+   "visible": 0
+  },
+  {
+   "id": 40,
+   "name": "محسن سباك",
+   "phone": "01281988317",
+   "phone_status": "confirmed",
+   "phone_note": "",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 0,
+   "visible": 0
+  },
+  {
+   "id": 41,
+   "name": "ابراهيم ابو نار",
+   "phone": "01221207429",
+   "phone_status": "confirmed",
+   "phone_note": "أُعيدت قراءته من صورة الورقة (صف 16) — الرقم واضح",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 0,
+   "visible": 1
+  },
+  {
+   "id": 42,
+   "name": "احمد الحاج",
+   "phone": "01279074662",
+   "phone_status": "unconfirmed",
+   "phone_note": "مقروء من خط اليد — للتأكيد",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 0,
+   "visible": 0
+  },
+  {
+   "id": 43,
+   "name": "محمود الصاوى- سباك",
+   "phone": "01224334802",
+   "phone_status": "confirmed",
+   "phone_note": "",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 0,
+   "visible": 0
+  },
+  {
+   "id": 44,
+   "name": "محمد حمص",
+   "phone": "01228118619",
+   "phone_status": "confirmed",
+   "phone_note": "",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 1,
+   "visible": 1
+  },
+  {
+   "id": 45,
+   "name": "ابراهيم السباك (الرجبى)",
+   "phone": "01004304426",
+   "phone_status": "confirmed",
+   "phone_note": "",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 0,
+   "visible": 0
+  },
+  {
+   "id": 46,
+   "name": "عم محسن",
+   "phone": "01289331673",
+   "phone_status": "confirmed",
+   "phone_note": "",
+   "area": "المحلة الكبرى",
+   "badge": "approved",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 1,
+   "visible": 1
+  },
+  {
+   "id": 47,
+   "name": "ابراهيم شهاب",
+   "phone": null,
+   "phone_status": "unreadable",
+   "phone_note": "غير مقروء — بانتظار التأكيد",
+   "area": "المحلة الكبرى",
+   "badge": "approved",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 0,
+   "visible": 0
+  },
+  {
+   "id": 48,
+   "name": "زيزو السباك",
+   "phone": "01097139025",
+   "phone_status": "confirmed",
+   "phone_note": "",
+   "area": "المحلة الكبرى",
+   "badge": "approved",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 0,
+   "visible": 1
+  },
+  {
+   "id": 49,
+   "name": "رضا المغازى",
+   "phone": "01026626050",
+   "phone_status": "confirmed",
+   "phone_note": "",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 0,
+   "visible": 1
+  },
+  {
+   "id": 50,
+   "name": "مصطفى الخمارى",
+   "phone": null,
+   "phone_status": "unreadable",
+   "phone_note": "غير موجود في قوائم PDF/الورقة — الرقم بانتظار التأكيد",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 0,
+   "visible": 1
+  },
+  {
+   "id": 51,
+   "name": "السيد السباك",
+   "phone": null,
+   "phone_status": "unreadable",
+   "phone_note": "غير موجود في قوائم PDF/الورقة — الرقم بانتظار التأكيد",
+   "area": "المحلة الكبرى",
+   "badge": "pending",
+   "jobs_count": null,
+   "rating_count": 0,
+   "jad_core": 0,
+   "visible": 1
+  }
+ ],
+ "portfolio": [
+  {
+   "plumber": "رضا رمضان",
+   "job_title": "معاينة شقة أستاذ أشرف البنداري — شهادة الضمان 3001، اختبار ضغط PPR",
+   "photo": "/sabbak-photos/reda-ashraf-01.jpg"
+  },
+  {
+   "plumber": "رضا رمضان",
+   "job_title": "معاينة شقة أستاذ أشرف البنداري — شهادة الضمان 3001، اختبار ضغط PPR",
+   "photo": "/sabbak-photos/reda-ashraf-02.jpg"
+  },
+  {
+   "plumber": "رضا رمضان",
+   "job_title": "معاينة شقة أستاذ أشرف البنداري — شهادة الضمان 3001، اختبار ضغط PPR",
+   "photo": "/sabbak-photos/reda-ashraf-03.jpg"
+  },
+  {
+   "plumber": "رضا رمضان",
+   "job_title": "معاينة شقة أستاذ أشرف البنداري — شهادة الضمان 3001، اختبار ضغط PPR",
+   "photo": "/sabbak-photos/reda-ashraf-04.jpg"
+  },
+  {
+   "plumber": "رضا رمضان",
+   "job_title": "معاينة شقة أستاذ أشرف البنداري — شهادة الضمان 3001، اختبار ضغط PPR",
+   "photo": "/sabbak-photos/reda-ashraf-05.jpg"
+  },
+  {
+   "plumber": "رضا رمضان",
+   "job_title": "معاينة شقة أستاذ أشرف البنداري — شهادة الضمان 3001، اختبار ضغط PPR",
+   "photo": "/sabbak-photos/reda-ashraf-06.jpg"
+  },
+  {
+   "plumber": "رضا رمضان",
+   "job_title": "معاينة شقة أستاذ أشرف البنداري — شهادة الضمان 3001، اختبار ضغط PPR",
+   "photo": "/sabbak-photos/reda-ashraf-07.jpg"
+  },
+  {
+   "plumber": "رضا رمضان",
+   "job_title": "معاينة شقة أستاذ أشرف البنداري — شهادة الضمان 3001، اختبار ضغط PPR",
+   "photo": "/sabbak-photos/reda-ashraf-08.jpg"
+  },
+  {
+   "plumber": "رضا رمضان",
+   "job_title": "معاينة شقة أستاذ أشرف البنداري — شهادة الضمان 3001، اختبار ضغط PPR",
+   "photo": "/sabbak-photos/reda-ashraf-09.jpg"
+  },
+  {
+   "plumber": "رضا رمضان",
+   "job_title": "معاينة شقة أستاذ أشرف البنداري — شهادة الضمان 3001، اختبار ضغط PPR",
+   "photo": "/sabbak-photos/reda-ashraf-10.jpg"
+  },
+  {
+   "plumber": "رضا رمضان",
+   "job_title": "معاينة شقة أستاذ أشرف البنداري — شهادة الضمان 3001، اختبار ضغط PPR",
+   "photo": "/sabbak-photos/reda-ashraf-11.jpg"
+  },
+  {
+   "plumber": "رضا رمضان",
+   "job_title": "معاينة شقة أستاذ أشرف البنداري — شهادة الضمان 3001، اختبار ضغط PPR",
+   "photo": "/sabbak-photos/reda-ashraf-12.jpg"
+  },
+  {
+   "plumber": "رضا رمضان",
+   "job_title": "معاينة شقة أستاذ أشرف البنداري — شهادة الضمان 3001، اختبار ضغط PPR",
+   "photo": "/sabbak-photos/reda-ashraf-13.jpg"
+  },
+  {
+   "plumber": "رضا رمضان",
+   "job_title": "معاينة شقة أستاذ أشرف البنداري — شهادة الضمان 3001، اختبار ضغط PPR",
+   "photo": "/sabbak-photos/reda-ashraf-14.jpg"
+  },
+  {
+   "plumber": "رضا رمضان",
+   "job_title": "معاينة شقة أستاذ أشرف البنداري — شهادة الضمان 3001، اختبار ضغط PPR",
+   "photo": "/sabbak-photos/reda-ashraf-15.jpg"
+  },
+  {
+   "plumber": "رضا رمضان",
+   "job_title": "معاينة شقة أستاذ أشرف البنداري — شهادة الضمان 3001، اختبار ضغط PPR",
+   "photo": "/sabbak-photos/reda-ashraf-16.jpg"
+  },
+  {
+   "plumber": "رضا رمضان",
+   "job_title": "معاينة شقة أستاذ أشرف البنداري — شهادة الضمان 3001، اختبار ضغط PPR",
+   "photo": "/sabbak-photos/reda-ashraf-17.jpg"
+  },
+  {
+   "plumber": "رضا رمضان",
+   "job_title": "معاينة شقة أستاذ أشرف البنداري — شهادة الضمان 3001، اختبار ضغط PPR",
+   "photo": "/sabbak-photos/reda-ashraf-18.jpg"
+  },
+  {
+   "plumber": "رضا رمضان",
+   "job_title": "معاينة شقة أستاذ أشرف البنداري — شهادة الضمان 3001، اختبار ضغط PPR",
+   "photo": "/sabbak-photos/reda-ashraf-19.jpg"
+  },
+  {
+   "plumber": "رضا رمضان",
+   "job_title": "معاينة شقة أستاذ أشرف البنداري — شهادة الضمان 3001، اختبار ضغط PPR",
+   "photo": "/sabbak-photos/reda-ashraf-20.jpg"
+  },
+  {
+   "plumber": "رضا رمضان",
+   "job_title": "معاينة شقة أستاذ أشرف البنداري — شهادة الضمان 3001، اختبار ضغط PPR",
+   "photo": "/sabbak-photos/reda-ashraf-21.jpg"
+  },
+  {
+   "plumber": "رضا رمضان",
+   "job_title": "معاينة شقة أستاذ أشرف البنداري — شهادة الضمان 3001، اختبار ضغط PPR",
+   "photo": "/sabbak-photos/reda-ashraf-22.jpg"
+  },
+  {
+   "plumber": "رضا رمضان",
+   "job_title": "معاينة شقة أستاذ أشرف البنداري — شهادة الضمان 3001، اختبار ضغط PPR",
+   "photo": "/sabbak-photos/reda-ashraf-23.jpg"
+  },
+  {
+   "plumber": "رضا رمضان",
+   "job_title": "معاينات منزل الاستاذ مسعد دومه",
+   "photo": "/sabbak-photos/reda-masad-01.jpg"
+  },
+  {
+   "plumber": "رضا رمضان",
+   "job_title": "معاينات منزل الاستاذ مسعد دومه",
+   "photo": "/sabbak-photos/reda-masad-02.jpg"
+  },
+  {
+   "plumber": "رضا رمضان",
+   "job_title": "معاينات منزل الاستاذ مسعد دومه",
+   "photo": "/sabbak-photos/reda-masad-03.jpg"
+  },
+  {
+   "plumber": "رضا رمضان",
+   "job_title": "معاينات منزل الاستاذ مسعد دومه",
+   "photo": "/sabbak-photos/reda-masad-04.jpg"
+  },
+  {
+   "plumber": "رضا رمضان",
+   "job_title": "معاينات منزل الاستاذ مسعد دومه",
+   "photo": "/sabbak-photos/reda-masad-05.jpg"
+  },
+  {
+   "plumber": "رضا رمضان",
+   "job_title": "معاينات منزل الاستاذ مسعد دومه",
+   "photo": "/sabbak-photos/reda-masad-06.jpg"
+  },
+  {
+   "plumber": "رضا رمضان",
+   "job_title": "معاينات منزل الاستاذ مسعد دومه",
+   "photo": "/sabbak-photos/reda-masad-07.jpg"
+  },
+  {
+   "plumber": "رضا رمضان",
+   "job_title": "معاينات منزل الاستاذ مسعد دومه",
+   "photo": "/sabbak-photos/reda-masad-08.jpg"
+  },
+  {
+   "plumber": "رضا رمضان",
+   "job_title": "معاينات منزل الاستاذ مسعد دومه",
+   "photo": "/sabbak-photos/reda-masad-09.jpg"
+  },
+  {
+   "plumber": "رضا رمضان",
+   "job_title": "معاينات منزل الاستاذ مسعد دومه",
+   "photo": "/sabbak-photos/reda-masad-10.jpg"
+  },
+  {
+   "plumber": "رضا رمضان",
+   "job_title": "معاينات منزل الاستاذ مسعد دومه",
+   "photo": "/sabbak-photos/reda-masad-11.jpg"
+  },
+  {
+   "plumber": "رضا رمضان",
+   "job_title": "معاينات منزل الاستاذ مسعد دومه",
+   "photo": "/sabbak-photos/reda-masad-12.jpg"
+  },
+  {
+   "plumber": "ابراهيم شهاب",
+   "job_title": "معاينه شقه الحاج عزت اسماعيل في الشعبية",
+   "photo": "/sabbak-photos/shahab-01.jpg"
+  },
+  {
+   "plumber": "ابراهيم شهاب",
+   "job_title": "معاينه شقه الحاج عزت اسماعيل في الشعبية",
+   "photo": "/sabbak-photos/shahab-02.jpg"
+  },
+  {
+   "plumber": "ابراهيم شهاب",
+   "job_title": "معاينه شقه الحاج عزت اسماعيل في الشعبية",
+   "photo": "/sabbak-photos/shahab-03.jpg"
+  },
+  {
+   "plumber": "ابراهيم شهاب",
+   "job_title": "معاينه شقه الحاج عزت اسماعيل في الشعبية",
+   "photo": "/sabbak-photos/shahab-04.jpg"
+  },
+  {
+   "plumber": "ابراهيم شهاب",
+   "job_title": "معاينه شقه الحاج عزت اسماعيل في الشعبية",
+   "photo": "/sabbak-photos/shahab-05.jpg"
+  },
+  {
+   "plumber": "ابراهيم شهاب",
+   "job_title": "معاينه شقه الحاج عزت اسماعيل في الشعبية",
+   "photo": "/sabbak-photos/shahab-06.jpg"
+  },
+  {
+   "plumber": "عم محسن",
+   "job_title": "شغل عم محسن",
+   "photo": "/sabbak-photos/mohsen-01.jpg"
+  },
+  {
+   "plumber": "عم محسن",
+   "job_title": "شغل عم محسن",
+   "photo": "/sabbak-photos/mohsen-02.jpg"
+  },
+  {
+   "plumber": "عم محسن",
+   "job_title": "شغل عم محسن",
+   "photo": "/sabbak-photos/mohsen-03.jpg"
+  },
+  {
+   "plumber": "عم محسن",
+   "job_title": "شغل عم محسن",
+   "photo": "/sabbak-photos/mohsen-04.jpg"
+  },
+  {
+   "plumber": "زيزو السباك",
+   "job_title": "شغل زيزو السباك",
+   "photo": "/sabbak-photos/zizo-01.jpg"
+  },
+  {
+   "plumber": "زيزو السباك",
+   "job_title": "شغل زيزو السباك",
+   "photo": "/sabbak-photos/zizo-02.jpg"
+  },
+  {
+   "plumber": "زيزو السباك",
+   "job_title": "شغل زيزو السباك",
+   "photo": "/sabbak-photos/zizo-03.jpg"
+  },
+  {
+   "plumber": "زيزو السباك",
+   "job_title": "شغل زيزو السباك",
+   "photo": "/sabbak-photos/zizo-04.jpg"
+  },
+  {
+   "plumber": "زيزو السباك",
+   "job_title": "شغل زيزو السباك",
+   "photo": "/sabbak-photos/zizo-05.jpg"
+  },
+  {
+   "plumber": "زيزو السباك",
+   "job_title": "شغل زيزو السباك",
+   "photo": "/sabbak-photos/zizo-06.jpg"
+  },
+  {
+   "plumber": "زيزو السباك",
+   "job_title": "شغل زيزو السباك",
+   "photo": "/sabbak-photos/zizo-07.jpg"
+  },
+  {
+   "plumber": "زيزو السباك",
+   "job_title": "شغل زيزو السباك",
+   "photo": "/sabbak-photos/zizo-08.jpg"
+  }
+ ]
+}

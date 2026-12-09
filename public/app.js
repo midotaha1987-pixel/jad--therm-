@@ -105,10 +105,10 @@ function buildTabs() {
     cards: ["💳", "كروت السباكين"],
     offers: ["⭐", "عروضي ونقاطي"], gifts: ["🎁", "كتالوج الهدايا"], prices: ["🏷️", "الأسعار"], route: ["🗺️", "خط السير"],
     invoices: ["🧾", "الفواتير"], merchants: ["🏪", "التجار"], users: ["👥", "المستخدمون"],
-    reports: ["📊", "التقارير"], warranty: ["🛡️", "الضمان"], inspect: ["🏠", "معاينة الشقة"], account: ["👤", "حسابي"],
+    reports: ["📊", "التقارير"], warranty: ["🛡️", "الضمان"], inspect: ["🏠", "معاينة الشقة"], sabbak: ["🔧", "سباكك"], account: ["👤", "حسابي"],
   };
   const byRole = {
-    admin: ["home", "coupons", "requests", "cards", "gifts", "calc", "prices", "route", "invoices", "merchants", "reports", "warranty", "inspect", "users", "account"],
+    admin: ["home", "coupons", "requests", "cards", "gifts", "calc", "prices", "route", "invoices", "merchants", "reports", "warranty", "inspect", "sabbak", "users", "account"],
     distributor: ["home", "coupons", "prices", "warranty", "account"],
     merchant: ["home", "coupons", "cards", "prices", "invoices", "warranty", "account"],
     technician: ["home", "coupons", "cards", "offers", "gifts", "prices", "warranty", "inspect", "account"],
@@ -138,6 +138,7 @@ async function showTab(t) {
     else if (t === "reports") m.innerHTML = await vReports();
     else if (t === "warranty") m.innerHTML = await vWarranty();
     else if (t === "inspect") m.innerHTML = await vInspections();
+    else if (t === "sabbak") m.innerHTML = await vSabbakAdmin();
     else if (t === "account") m.innerHTML = await vAccount();
     refreshPhotoBoxes();
     window.scrollTo(0, 0);
@@ -1408,6 +1409,113 @@ async function runVoiceSearch() {
     const r = await api("POST", "/api/search", { q });
     $("#voiceResults").innerHTML = r.cards.map(c => `<div class="card" style="margin-bottom:8px"><b>${c.icon || ""} ${esc(c.title)}</b><pre class="lines">${esc(c.value)}</pre>${c.sub ? `<div class="muted">${esc(c.sub)}</div>` : ""}</div>`).join("");
   } catch (e) { $("#voiceResults").innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+}
+
+// ---------------- سباكك — إدارة من داخل جاد (أدمن بس) ----------------
+// واجهة العميل/السباك العامة في /sabbak.html باسم «سباكك» فقط — بلا أي ذكر لجاد.
+// هنا، داخل تطبيق جاد، روني بيدير سباكك: الظهور للعملاء، النواة، الموافقات، التصعيد، مهام المكتب.
+async function vSabbakAdmin() {
+  const [ov, apps, photos, sup, tasks, plumbers] = await Promise.all([
+    api("GET", "/api/sabbak/admin/overview"),
+    api("GET", "/api/sabbak/admin/applications"),
+    api("GET", "/api/sabbak/admin/work-photos"),
+    api("GET", "/api/sabbak/admin/support"),
+    api("GET", "/api/sabbak/admin/office-tasks"),
+    api("GET", "/api/sabbak/admin/plumbers"),
+  ]);
+  const c = ov.counts;
+  const stat = (n, l) => `<div class="card center" style="margin:0"><b style="font-size:20px">${n}</b><div class="muted">${l}</div></div>`;
+  return `
+  <div class="card">
+    <h2>🔧 سباكك — إدارة</h2>
+    <div class="muted">الواجهة العامة للعملاء والسباكين باسم «سباكك» بس — من غير أي ذكر لجاد. هنا انت بتديرها من جاد.</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+      <a class="btn" href="/sabbak.html" target="_blank">افتح واجهة سباكك (عميل)</a>
+      <a class="btn" href="/sabbak.html" target="_blank" onclick="sessionStorage.setItem('sbk_open_admin','1')">افتح إدارة سباكك المخفية</a>
+    </div>
+  </div>
+  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px;margin-bottom:12px">
+    ${stat(c.plumbers, "سباك في القايمة")}${stat(c.visible_plumbers, "ظاهر للعملاء")}${stat(c.hidden_plumbers, "مخفي — احتياطي")}${stat(c.jad_core, "نواة (من 10)")}${stat(c.approved_plumbers, "معتمد")}${stat(c.portfolio_photos, "صور شغل")}${stat(c.open_requests, "طلبات مفتوحة")}${stat(c.bookings, "حجوزات")}${stat(c.pending_applications, "طلبات انضمام")}${stat(c.pending_photos, "صور مستنية")}${stat(c.open_support, "أسئلة مفتوحة")}${stat(c.open_leak_requests, "طلبات كشف تسريب")}
+  </div>
+  <div class="card"><b>صيد اليوم:</b> طلبيات جاية <b>${ov.hunt.incoming_orders}</b> — بصراحة لسه صفر. نشاط اتجهّز <b>${ov.hunt.prepared_activity}</b> — قوائم ومسودات، مش طلبيات. الأهداف: ${esc(ov.hunt.note)}</div>
+  <div class="card">
+    <h3>السباكين — مين ظاهر للعملاء</h3>
+    <div class="muted" style="margin-bottom:8px">ظاهر للعملاء: <b>${c.visible_plumbers} من ${c.plumbers}</b> — النواة: <b>${c.jad_core} من 10</b>. الـ${c.hidden_plumbers} المخفيين احتياطي — العملاء والسباكين مش بيشوفوهم خالص. علامة «★ نواة» لعينك انت بس ومبتظهرش برّه الإدارة.</div>
+    ${plumbers.plumbers.map(p => `<div class="lines" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 0;border-bottom:1px solid #eef2f7">
+      <b>${esc(p.name)}</b>
+      ${p.jad_core ? '<span class="badge ok">★ نواة</span>' : ""}
+      ${p.badge === "approved" ? '<span class="badge ok">✓ سباك معتمد</span>' : '<span class="badge wait">بانتظار الاعتماد</span>'}
+      <span class="muted" style="direction:ltr">${esc(p.phone || "—")}</span>
+      <span class="muted">صور: ${p.photos_count}</span>
+      <button class="btn small ${p.visible ? "" : "ghost"}" onclick="sbkSetFlag(${p.id},'visible',${p.visible ? 0 : 1})">${p.visible ? "ظاهر ✓ — اخفيه" : "مخفي — اظهره"}</button>
+      <button class="btn small ${p.jad_core ? "" : "ghost"}" onclick="sbkSetFlag(${p.id},'jad_core',${p.jad_core ? 0 : 1})">${p.jad_core ? "★ نواة — شيل" : "تعيين نواة"}</button>
+    </div>`).join("")}
+  </div>
+  <div class="card">
+    <h3>طلبات انضمام سباكين (${apps.applications.filter(a => a.status === "pending").length} مستنية)</h3>
+    ${apps.applications.length ? apps.applications.map(a => `<div class="lines" style="padding:6px 0;border-bottom:1px solid #eef2f7">
+      <b>${esc(a.name)}</b> — <span style="direction:ltr">${esc(a.phone)}</span> — ${esc(a.area)} — ${esc(a.specialties || "")} — ${a.status === "pending" ? "مستنية" : a.status === "approved" ? "اتقبل" : "اترفض"}
+      ${a.status === "pending" ? `<div style="margin-top:6px;display:flex;gap:8px"><button class="btn small" onclick="sbkSetApp(${a.id},'approved')">قبول</button><button class="btn small danger" onclick="sbkSetApp(${a.id},'rejected')">رفض</button></div>` : ""}
+    </div>`).join("") : `<div class="muted">مفيش طلبات انضمام.</div>`}
+  </div>
+  <div class="card">
+    <h3>صور شغل مستنية الموافقة</h3>
+    ${photos.photos.length ? photos.photos.map(w => `<div class="lines" style="padding:6px 0;border-bottom:1px solid #eef2f7">
+      <b>${esc(w.plumber_name)}</b> — ${esc(w.job_title)} — ${w.status === "pending" ? "مستنية" : w.status === "approved" ? "اتقبلت" : "اترفضت"}
+      <img data-wp="${w.id}" class="hidden" style="width:100%;border-radius:12px;margin-top:8px" alt="">
+      ${w.status === "pending" ? `<div style="margin-top:6px;display:flex;gap:8px"><button class="btn small" onclick="sbkSetWp(${w.id},'approved')">قبول ونشر</button><button class="btn small danger" onclick="sbkSetWp(${w.id},'rejected')">رفض</button></div>` : ""}
+    </div>`).join("") : `<div class="muted">مفيش صور مستنية.</div>`}
+  </div>
+  <div class="card">
+    <h3>صندوق التصعيد — أسئلة وطلبات كشف تسريب</h3>
+    ${sup.threads.length ? sup.threads.map(t => `<div class="lines" style="padding:6px 0;border-bottom:1px solid #eef2f7">
+      <b>${t.kind === "leak_detection" ? "💧 طلب كشف تسريب" : "سؤال عميل"}</b> — ${esc(t.question)}
+      <div class="muted">${new Date(t.created_at + "Z").toLocaleString("ar-EG")} — ${t.status === "open" ? "مفتوح" : "اترد عليه"}</div>
+      ${t.answer ? `<div><b>ردك:</b> ${esc(t.answer)}</div>` : ""}
+      <div style="margin-top:6px;display:flex;gap:8px"><input id="sbkRp${t.id}" style="flex:1" placeholder="اكتب ردك هنا..." value="${esc(t.answer || "")}"><button class="btn small" onclick="sbkReplySup(${t.id})">ابعت الرد</button></div>
+    </div>`).join("") : `<div class="muted">الصندوق فاضي.</div>`}
+  </div>
+  <div class="card">
+    <h3>مهام المكتب</h3>
+    ${Object.entries(tasks.roles).map(([k, label]) => `<div style="margin-bottom:10px"><b>${esc(label)}</b>
+      ${tasks.tasks.filter(t => t.role === k).map(t => `<div class="lines" style="margin-top:4px;${t.status === "done" ? "text-decoration:line-through;color:#5b6b7f" : ""}">
+        ${esc(t.title)}
+        <button class="btn small ghost" onclick="sbkSetTask(${t.id},'${t.status === "done" ? "open" : "done"}')">${t.status === "done" ? "إعادة فتح" : "تم"}</button>
+        <button class="btn small danger" onclick="sbkDelTask(${t.id})">حذف</button>
+      </div>`).join("") || `<div class="muted">مفيش مهام.</div>`}
+    </div>`).join("")}
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <select id="sbkTkRole">${Object.entries(tasks.roles).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select>
+      <input id="sbkTkTitle" style="flex:1" placeholder="عنوان المهمة">
+      <button class="btn" onclick="sbkAddTask()">وزّع المهمة</button>
+    </div>
+  </div>`;
+}
+async function sbkSetFlag(id, field, value) {
+  try { await api("POST", `/api/sabbak/admin/plumbers/${id}/flags`, { [field]: value }); alert("تم ✅"); showTab("sabbak"); }
+  catch (e) { alert(e.message); }
+}
+async function sbkSetApp(id, st) {
+  try { await api("POST", `/api/sabbak/admin/applications/${id}/status`, { status: st }); showTab("sabbak"); } catch (e) { alert(e.message); }
+}
+async function sbkSetWp(id, st) {
+  try { await api("POST", `/api/sabbak/admin/work-photos/${id}/status`, { status: st }); showTab("sabbak"); } catch (e) { alert(e.message); }
+}
+async function sbkReplySup(id) {
+  const a = $("#sbkRp" + id).value.trim();
+  if (!a) return alert("اكتب الرد");
+  try { await api("POST", `/api/sabbak/admin/support/${id}/reply`, { answer: a }); showTab("sabbak"); } catch (e) { alert(e.message); }
+}
+async function sbkAddTask() {
+  const title = $("#sbkTkTitle").value.trim();
+  if (!title) return alert("اكتب عنوان المهمة");
+  try { await api("POST", "/api/sabbak/admin/office-tasks", { role: $("#sbkTkRole").value, title }); showTab("sabbak"); } catch (e) { alert(e.message); }
+}
+async function sbkSetTask(id, st) {
+  try { await api("POST", `/api/sabbak/admin/office-tasks/${id}/status`, { status: st }); showTab("sabbak"); } catch (e) { alert(e.message); }
+}
+async function sbkDelTask(id) {
+  try { await api("DELETE", `/api/sabbak/admin/office-tasks/${id}`); showTab("sabbak"); } catch (e) { alert(e.message); }
 }
 
 // boot

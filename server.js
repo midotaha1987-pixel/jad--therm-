@@ -2076,6 +2076,11 @@ app.put("/api/inspections/:id", auth, requireRole("salesrep", "technician", "adm
 
 // Health + SPA fallback
 app.get("/api/health", (req, res) => res.json({ ok: true, app: "jad-therm", version: "1.0.0" }));
+
+// سباكك — SABBAK: public face is neutral «سباكك», managed from inside Jad.
+// (module: sabbak.js — tables, seed, public + admin routes; no Jad name in
+// any public response; full phones server-side only.)
+require("./sabbak").initSabbak(app, db, { auth, requireRole, buildReportData });
 app.get("*", (req, res) => res.sendFile(path.join(__dirname, "public", "index.html")));
 
 app.listen(PORT, HOST, () => {

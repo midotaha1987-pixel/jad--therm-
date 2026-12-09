@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a2540">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="سباكك">
+<title>سباكك — سباك معتمد في المحلة الكبرى</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/sabbak.css">
+<link rel="manifest" href="/sabbak-manifest.json">
+<link rel="apple-touch-icon" href="/sabbak-icon-192.png">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%230a2540'/%3E%3Ctext x='50' y='68' font-size='52' text-anchor='middle' fill='%2300c2b2' font-family='sans-serif' font-weight='bold'%3E%D8%B3%3C/text%3E%3C/svg%3E">
+</head>
+<body>
+<header class="sbk-head">
+  <div class="brand">
+    <b id="brandTitle">سباكك</b>
+    <small>سباك معتمد — المحلة الكبرى</small>
+  </div>
+  <button class="head-btn" id="supportBtn" type="button">💬 خدمة العملاء</button>
+</header>
+
+<main id="app">
+  <div class="card center muted">جاري التحميل...</div>
+</main>
+
+<nav class="bottom" id="bottomNav">
+  <button type="button" data-nav="home"><span class="ic">🏠</span>الرئيسية</button>
+  <button type="button" data-nav="plumbers"><span class="ic">🔧</span>السباكين</button>
+  <button type="button" data-nav="requests"><span class="ic">📩</span>طلباتي</button>
+  <button type="button" data-nav="support"><span class="ic">💬</span>خدمة العملاء</button>
+</nav>
+
+<footer class="sbk-foot" id="foot">
+  خدمة عملاء «سباكك»: <span style="direction:ltr;display:inline-block">010••••••06</span> — تواصل من داخل التطبيق<br>
+  الخامات المعتمدة فقط — مفيش اختيار تاني &nbsp;•&nbsp; السعر النهائي بعد المعاينة
+</footer>
+
+<div id="lightbox" class="lightbox hidden">
+  <button class="x" type="button" id="lbClose">✕</button>
+  <img id="lbImg" alt="صورة شغل">
+</div>
+
+<div id="pwModal" class="modal hidden">
+  <div class="box">
+    <h2 style="margin:0 0 6px;color:#0a2540">دخول الإدارة</h2>
+    <p class="muted small" style="margin:0 0 12px">هذه المنطقة للأدمن بس.</p>
+    <input id="pwInput" type="password" placeholder="كلمة المرور" autocomplete="current-password"
+      style="width:100%;border:1.5px solid #e2e9f2;border-radius:12px;padding:11px 12px">
+    <div id="pwErr" class="small hidden" style="color:#d23c3c;margin-top:8px">كلمة المرور غير صحيحة</div>
+    <div class="row mt" style="display:flex;gap:10px">
+      <button class="btn aqua" type="button" id="pwGo" style="flex:1">دخول</button>
+      <button class="btn ghost" type="button" id="pwCancel" style="flex:1">إلغاء</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+
+<script src="/sabbak.js"></script>
+</body>
+</html>
