@@ -508,6 +508,18 @@ check("sabbak.js: founder carousel (two groups, 2-min switch, dots, swipe, direc
   jsText2.includes("/api/sabbak/featured") && jsText2.includes("featShow") && jsText2.includes("feat-dot") && jsText2.includes("featOrder")
   && jsText2.includes("FEAT_GROUP_MS") && jsText2.includes("120000") && jsText2.includes("featSwitchGroup") && jsText2.includes("featRender")
   && jsText2.includes("feat-nophoto"));
+// Regression 2026-12-09 12:20 EET: vHome() declared a LOCAL `const featStart`
+// (the first group's slides) that shadowed the GLOBAL `function featStart()`
+// (starts the carousel timers) — the `featStart()` call at the end of vHome()
+// threw «featStart is not a function» and the show() error boundary wiped
+// the whole home view on Rony's phone. No local declaration in the client
+// may share a name with a global carousel function.
+const fnNames = [...jsText2.matchAll(/^function\s+([A-Za-z_$][\w$]*)\s*\(/gm)].map((m) => m[1]);
+const shadowed = fnNames.filter((n) =>
+  new RegExp(`\\b(?:const|let|var)\\s+${n}\\b`).test(jsText2));
+check("sabbak.js: no local declaration shadows a global function (featStart bug)",
+  shadowed.length === 0 && jsText2.includes("function featStart()") && jsText2.includes("featFirstSlides"),
+  `shadowed=${JSON.stringify(shadowed)}`);
 
 // ---- N. Name fix + founder badges (Rony 2026-12-09 09:42) ----
 // The seed file itself must carry the corrected name and the 10 approved

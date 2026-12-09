@@ -324,17 +324,21 @@ async function vHome() {
   // carousel switches groups, then back, alternating. Zero founders
   // visible → nothing renders (no empty box, no pending text).
   const featFirst = featured.filter((f) => f.group === "A");
-  const featStart = featFirst.length ? featFirst : featured.filter((f) => f.group === "B");
+  // NOTE: this local must NOT be named `featStart` — that is the global
+  // function that starts the carousel timers (called below); a local const
+  // with the same name shadows it and `featStart()` throws
+  // «featStart is not a function», wiping the whole home view (2026-12-09).
+  const featFirstSlides = featFirst.length ? featFirst : featured.filter((f) => f.group === "B");
   FEAT_GROUP = featFirst.length ? "A" : "B";
-  const featHtml = featStart.length ? `
+  const featHtml = featFirstSlides.length ? `
   <div class="feat" id="featBox" role="region" aria-label="سباكين معتمدين">
     <div class="feat-viewport" id="featView">
-      ${featStart.map((f, i) => featSlide(f, i)).join("")}
+      ${featFirstSlides.map((f, i) => featSlide(f, i)).join("")}
     </div>
     <button class="feat-arrow prev" type="button" id="featPrev" aria-label="السباك اللي قبله">›</button>
     <button class="feat-arrow next" type="button" id="featNext" aria-label="السباك اللي بعده">‹</button>
     <div class="feat-dots" id="featDots">
-      ${featStart.map((f, i) => `<button type="button" class="feat-dot${i === 0 ? " on" : ""}" data-i="${i}" aria-label="السباك ${i + 1} من ${featStart.length}"></button>`).join("")}
+      ${featFirstSlides.map((f, i) => `<button type="button" class="feat-dot${i === 0 ? " on" : ""}" data-i="${i}" aria-label="السباك ${i + 1} من ${featFirstSlides.length}"></button>`).join("")}
     </div>
   </div>` : "";
   $("#app").innerHTML = `
