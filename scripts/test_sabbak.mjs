@@ -322,13 +322,89 @@ check("job 3 (not done) → work_date = scheduled day, NO warranty",
 const job404 = await req("GET", "/api/sabbak/jobs/999999");
 check("job 999999 → 404", job404.status === 404, `status=${job404.status}`);
 const bkBench = await req("POST", "/api/sabbak/bookings", null, { plumber_id: 47, customer_name: "عميل مخفي", job_type: "syana", area: "المحلة الكبرى" });
-check("bench booking created via direct endpoint (pre-existing hole, noted in report)", bkBench.status === 200 && bkBench.ok && bkBench.id, `status=${bkBench.status}`);
-const jobBench = await req("GET", `/api/sabbak/jobs/${bkBench.id}`);
-check("bench plumber job page → 404 (no bench data leaks)", jobBench.status === 404, `status=${jobBench.status}`);
+check("direct booking to bench plumber → 404 (hole closed 2026-12-09)", bkBench.status === 404, `status=${bkBench.status}`);
+// The job-page bench guard is now unreachable via the API (no bench booking
+// can be created); it is re-verified in section L by hiding a plumber
+// whose booking already exists.
 const jsRes2 = await fetch(BASE + "/sabbak.js");
 const jsText2 = await jsRes2.text();
 check("sabbak.js: job deep link (?job=) + «اطلب سباك معتمد» CTA present",
   jsText2.includes('q.get("job")') && jsText2.includes("اطلب سباك معتمد") && jsText2.includes("ستيكر الشغلانة"));
+
+// ---- L. Direct request to THIS plumber (Rony 2026-12-09): job-page CTA ----
+// Booking ids so far: 1 = done تأسيس (E), 2 = syana done (E2), 3 = tasiss
+// direct booking (K). The bench attempt in K created nothing, so the direct
+// lifecycle booking below is id 4 and its certificate is SBK-1002.
+const drBadBench = await req("POST", "/api/sabbak/requests", null, {
+  customer_name: "عميل مباشر", job_type: "tasiss", description: "تأسيس شقة", direct_plumber_id: 47,
+});
+check("direct request to bench plumber (47) → 400", drBadBench.status === 400, `status=${drBadBench.status}`);
+const drBadUnknown = await req("POST", "/api/sabbak/requests", null, {
+  customer_name: "عميل مباشر", job_type: "tasiss", description: "تأسيس شقة", direct_plumber_id: 999,
+});
+check("direct request to unknown plumber → 400", drBadUnknown.status === 400, `status=${drBadUnknown.status}`);
+const drReda = await req("POST", "/api/sabbak/requests", null, {
+  customer_name: "عميل مباشر", job_type: "tasiss", area: "المحلة الكبرى",
+  timing: "في أقرب وقت", description: "تأسيس شقة — حمامين", bathrooms: 2, direct_plumber_id: 2,
+});
+check("direct request to Reda (2) → 200 + direct_plumber_id stored",
+  drReda.status === 200 && drReda.ok && drReda.direct_plumber_id === 2, `status=${drReda.status} direct=${drReda.direct_plumber_id}`);
+const drMah = await req("POST", "/api/sabbak/requests", null, {
+  customer_name: "عميل مباشر", job_type: "syana", description: "حنفية بتنقط", direct_plumber_id: 5,
+});
+check("direct request to Mahmoud (5) → 200", drMah.status === 200 && drMah.ok && drMah.direct_plumber_id === 5, `status=${drMah.status}`);
+const open2 = await req("GET", "/api/sabbak/open-requests");
+check("open-requests hides direct requests, keeps general ones",
+  open2.status === 200 && !open2.requests?.some((r) => r.id === drReda.id) && !open2.requests?.some((r) => r.id === drMah.id)
+    && open2.requests?.some((r) => r.id === rqS.id),
+  `open=${JSON.stringify(open2.requests?.map((r) => r.id))}`);
+const demo2 = await req("GET", "/api/sabbak/plumber-demo", adminTok);
+check("Reda's inbox: direct-to-Reda visible, direct-to-Mahmoud hidden, general open visible",
+  demo2.status === 200 && demo2.open_requests?.some((r) => r.id === drReda.id)
+    && !demo2.open_requests?.some((r) => r.id === drMah.id)
+    && demo2.open_requests?.some((r) => r.id === rqS.id),
+  `inbox=${JSON.stringify(demo2.open_requests?.map((r) => r.id))}`);
+const admReq = await req("GET", "/api/sabbak/admin/requests", adminTok);
+check("admin requests list sees direct requests with plumber names",
+  admReq.status === 200 && admReq.requests?.some((r) => r.id === drReda.id && r.direct_plumber_name === "رضا رمضان")
+    && admReq.requests?.some((r) => r.id === drMah.id && r.direct_plumber_name === "محمود النبوى"),
+  `got ${JSON.stringify(admReq.requests?.map((r) => [r.id, r.direct_plumber_name]))}`);
+const noTokAdmReq = await req("GET", "/api/sabbak/admin/requests");
+check("admin requests without token → 401", noTokAdmReq.status === 401, `status=${noTokAdmReq.status}`);
+const offMah = await req("POST", "/api/sabbak/offers", adminTok, { request_id: drMah.id, plumber_id: 2, message: "أجي", price: 3000 });
+check("offer on a direct request addressed to another plumber → 403", offMah.status === 403, `status=${offMah.status}`);
+const offDr = await req("POST", "/api/sabbak/offers", adminTok, { request_id: drReda.id, plumber_id: 2, message: "أجي أعاين بكرة", price: 6000, duration_days: 4, material: "مواسير بولي أخضر" });
+check("offer on direct-to-Reda request → 200", offDr.status === 200 && offDr.ok && offDr.id, `status=${offDr.status}`);
+const mineDr = await req("GET", `/api/sabbak/requests?token=${encodeURIComponent(drReda.token)}`);
+const myDr = (mineDr.requests || []).find((r) => r.id === drReda.id);
+check("my requests show the direct target name + his offer",
+  !!myDr && myDr.direct_plumber_id === 2 && myDr.direct_plumber_name === "رضا رمضان" && myDr.offers?.length === 1 && myDr.offers[0].price === 6000,
+  `got ${JSON.stringify(myDr && { d: myDr.direct_plumber_id, n: myDr.direct_plumber_name, offers: myDr.offers?.length })}`);
+const chooseDr = await req("POST", `/api/sabbak/requests/${drReda.id}/choose`, null, { offer_id: offDr.id, token: drReda.token });
+check("choose direct offer → booking created", chooseDr.status === 200 && chooseDr.ok && chooseDr.booking_id, `status=${chooseDr.status}`);
+const doneDr = await req("POST", `/api/sabbak/bookings/${chooseDr.booking_id}/status`, adminTok, { status: "done", rating_confirmed: true });
+check("direct booking done → certificate SBK-1002",
+  doneDr.status === 200 && doneDr.certificate?.certificate_no === "SBK-1002", `got ${JSON.stringify(doneDr.certificate)}`);
+const rateDr = await req("POST", `/api/sabbak/bookings/${chooseDr.booking_id}/rate`, null, { stars: 5, comment: "شغل ممتاز من رضا", token: chooseDr.booking_token });
+check("rate direct job → ok", rateDr.status === 200 && rateDr.ok, `status=${rateDr.status}`);
+const jobDr = await req("GET", `/api/sabbak/jobs/${chooseDr.booking_id}`);
+check("direct job page: sticker SBK-0004, materials from his offer, rating_count 2",
+  jobDr.status === 200 && jobDr.job?.sticker_number === "SBK-0004" && jobDr.job?.materials === "مواسير بولي أخضر" && jobDr.job?.plumber?.rating_count === 2,
+  `got ${JSON.stringify(jobDr.job && { s: jobDr.job.sticker_number, m: jobDr.job.materials, rc: jobDr.job.plumber?.rating_count })}`);
+const profAfterDr = await req("GET", "/api/sabbak/plumbers/2");
+check("Reda's profile shows the second 5-star rating (his file grows)",
+  profAfterDr.status === 200 && (profAfterDr.ratings || []).filter((r) => r.stars === 5).length === 2,
+  `got ${profAfterDr.ratings?.length}`);
+const bkVis = await req("POST", "/api/sabbak/bookings", null, { plumber_id: 5, customer_name: "عميل ظاهر", job_type: "syana", area: "المحلة الكبرى" });
+check("direct booking to a visible plumber → 200", bkVis.status === 200 && bkVis.ok && bkVis.id, `status=${bkVis.status}`);
+const hide5 = await req("POST", "/api/sabbak/admin/plumbers/5/flags", adminTok, { visible: 0 });
+check("admin hides plumber 5 (test setup)", hide5.status === 200 && hide5.ok, `status=${hide5.status}`);
+const jobHidden = await req("GET", `/api/sabbak/jobs/${bkVis.id}`);
+check("job page of a now-hidden plumber → 404", jobHidden.status === 404, `status=${jobHidden.status}`);
+const show5 = await req("POST", "/api/sabbak/admin/plumbers/5/flags", adminTok, { visible: 1 });
+check("admin restores plumber 5 visible", show5.status === 200 && show5.ok, `status=${show5.status}`);
+check("sabbak.js: direct-request UI (بتطلب + direct_plumber_id + طلب مباشر ليك)",
+  jsText2.includes("بتطلب:") && jsText2.includes("direct_plumber_id") && jsText2.includes("طلب مباشر ليك"));
 
 console.log(`\nRESULT: ${passed} passed, ${failed} failed`);
 if (fails.length) console.log("FAILED:", fails.join(" | "));

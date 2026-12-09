@@ -111,7 +111,7 @@ function initSabbak(app, db, deps) {
       id INTEGER PRIMARY KEY AUTOINCREMENT, access_token TEXT NOT NULL, customer_name TEXT NOT NULL,
       job_type TEXT NOT NULL, area TEXT DEFAULT 'المحلة الكبرى', timing TEXT DEFAULT '',
       description TEXT DEFAULT '', bathrooms INTEGER, job_nature TEXT, pipes TEXT, insulation TEXT,
-      estimate_min INTEGER, estimate_max INTEGER, status TEXT DEFAULT 'open',
+      estimate_min INTEGER, estimate_max INTEGER, direct_plumber_id INTEGER, status TEXT DEFAULT 'open',
       created_at TEXT DEFAULT (datetime('now')));
     CREATE TABLE IF NOT EXISTS sabbak_offers (
       id INTEGER PRIMARY KEY AUTOINCREMENT, request_id INTEGER NOT NULL, plumber_id INTEGER NOT NULL,
@@ -175,6 +175,10 @@ function initSabbak(app, db, deps) {
     const wCols = db.prepare("PRAGMA table_info(sabbak_work_photos)").all().map(c => c.name);
     if (!wCols.includes("phase")) db.exec("ALTER TABLE sabbak_work_photos ADD COLUMN phase TEXT DEFAULT 'after'");
     if (!wCols.includes("booking_id")) db.exec("ALTER TABLE sabbak_work_photos ADD COLUMN booking_id INTEGER");
+    // Migration (2026-12-09): direct requests — a request addressed to ONE
+    // plumber (from his job page) so his file grows and he gets known.
+    const rqCols = db.prepare("PRAGMA table_info(sabbak_requests)").all().map(c => c.name);
+    if (!rqCols.includes("direct_plumber_id")) db.exec("ALTER TABLE sabbak_requests ADD COLUMN direct_plumber_id INTEGER");
     const pfCols = db.prepare("PRAGMA table_info(sabbak_portfolio)").all().map(c => c.name);
     if (!pfCols.includes("phase")) db.exec("ALTER TABLE sabbak_portfolio ADD COLUMN phase TEXT DEFAULT 'after'");
     if (!pfCols.includes("booking_id")) db.exec("ALTER TABLE sabbak_portfolio ADD COLUMN booking_id INTEGER");
@@ -377,37 +381,49 @@ function initSabbak(app, db, deps) {
   });
 
   // Job requests (HomeRun-style): publish, list own (token-scoped), choose offer.
+  // direct_plumber_id (optional): a request addressed to ONE plumber — from
+  // his job page («اطلب سباك معتمد») — so only he sees it and his file grows.
+  // It must be a VISIBLE plumber; bench/hidden/unknown → 400.
   app.post("/api/sabbak/requests", (req, res) => {
     const b = req.body || {};
     const name = String(b.customer_name || "").trim();
     if (!name || !JOB_TYPES[b.job_type]) return res.status(400).json({ ok: false, error: "الاسم ونوع الشغل مطلوبين" });
+    let directId = null;
+    if (b.direct_plumber_id !== undefined && b.direct_plumber_id !== null && b.direct_plumber_id !== "") {
+      directId = Number(b.direct_plumber_id);
+      if (!Number.isInteger(directId)) return res.status(400).json({ ok: false, error: "سباك غير موجود" });
+      const dp = db.prepare("SELECT * FROM sabbak_plumbers WHERE id=?").get(directId);
+      if (!dp || !dp.visible) return res.status(400).json({ ok: false, error: "السباك غير موجود أو مش متاح للطلب المباشر" });
+    }
     const est = sabbakEstimate(b.job_type, b.bathrooms, b.job_nature, b.pipes, b.insulation);
     const emin = est ? est[0] : null, emax = est ? est[1] : null;
     const token = newToken();
     const r = db.prepare(`INSERT INTO sabbak_requests
-      (access_token,customer_name,job_type,area,timing,description,bathrooms,job_nature,pipes,insulation,estimate_min,estimate_max)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(token, name, b.job_type, String(b.area || "المحلة الكبرى"),
+      (access_token,customer_name,job_type,area,timing,description,bathrooms,job_nature,pipes,insulation,estimate_min,estimate_max,direct_plumber_id)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(token, name, b.job_type, String(b.area || "المحلة الكبرى"),
       String(b.timing || ""), String(b.description || ""), b.bathrooms ?? null, b.job_nature || null,
-      b.pipes || null, b.insulation || null, emin, emax);
-    res.json({ ok: true, id: r.lastInsertRowid, token, estimate_min: emin, estimate_max: emax });
+      b.pipes || null, b.insulation || null, emin, emax, directId);
+    res.json({ ok: true, id: r.lastInsertRowid, token, estimate_min: emin, estimate_max: emax, direct_plumber_id: directId });
   });
   app.get("/api/sabbak/requests", (req, res) => {
     const token = String(req.query.token || "");
     if (!token) return res.json({ ok: true, requests: [] });
     const rows = db.prepare("SELECT * FROM sabbak_requests WHERE access_token=? ORDER BY id DESC").all(token);
     const out = rows.map(rq => {
+      const dp = rq.direct_plumber_id ? db.prepare("SELECT name FROM sabbak_plumbers WHERE id=?").get(rq.direct_plumber_id) : null;
       const offers = db.prepare("SELECT o.*, p.name AS plumber_name, p.badge FROM sabbak_offers o JOIN sabbak_plumbers p ON p.id=o.plumber_id WHERE o.request_id=? ORDER BY CASE WHEN o.price IS NULL THEN 1 ELSE 0 END, o.price ASC, o.id").all(rq.id)
         .map(o => ({
           ...o, plumber_name: o.plumber_name, badge: o.badge,
           questions: db.prepare("SELECT * FROM sabbak_questions WHERE offer_id=? ORDER BY id").all(o.id),
         }));
-      return { ...rq, job_type_label: JOB_TYPES[rq.job_type], offers };
+      return { ...rq, direct_plumber_name: dp ? dp.name : null, job_type_label: JOB_TYPES[rq.job_type], offers };
     });
     res.json({ ok: true, requests: out });
   });
   // Open requests (plumber inbox view — no customer contact data, no phones).
+  // Direct requests are NEVER here: they belong to their plumber only.
   app.get("/api/sabbak/open-requests", (req, res) => {
-    const rows = db.prepare("SELECT id,customer_name,job_type,area,timing,description,bathrooms,estimate_min,estimate_max,created_at FROM sabbak_requests WHERE status='open' ORDER BY id DESC").all();
+    const rows = db.prepare("SELECT id,customer_name,job_type,area,timing,description,bathrooms,estimate_min,estimate_max,created_at FROM sabbak_requests WHERE status='open' AND direct_plumber_id IS NULL ORDER BY id DESC").all();
     res.json({ ok: true, requests: rows.map(r => ({ ...r, job_type_label: JOB_TYPES[r.job_type] })) });
   });
   app.post("/api/sabbak/requests/:id/choose", (req, res) => {
@@ -432,6 +448,9 @@ function initSabbak(app, db, deps) {
     const b = req.body || {};
     const rq = db.prepare("SELECT * FROM sabbak_requests WHERE id=? AND status='open'").get(b.request_id);
     if (!rq) return res.status(404).json({ ok: false, error: "الطلب غير موجود أو مغلق" });
+    // A direct request belongs to its plumber only — nobody else may offer on it.
+    if (rq.direct_plumber_id && rq.direct_plumber_id !== DEMO_PLUMBER_ID)
+      return res.status(403).json({ ok: false, error: "الطلب ده موجّه لسباك تاني" });
     if (Number(b.plumber_id) !== DEMO_PLUMBER_ID) return res.status(403).json({ ok: false, error: "دخول السباكين الحقيقي لسه في مرحلة لاحقة — العرض التجريبي لرضا رمضان بس" });
     if (!String(b.message || "").trim()) return res.status(400).json({ ok: false, error: "اكتب رسالة العرض" });
     const price = Number(b.price);
@@ -466,10 +485,13 @@ function initSabbak(app, db, deps) {
   });
 
   // Bookings: create, list own (token-scoped), rate finished ones.
+  // Direct booking accepts VISIBLE plumbers only — a bench/hidden plumber
+  // id is a 404, same as his (non-existent) public profile. This closes the
+  // hole flagged in the job-page build (Rony 2026-12-09).
   app.post("/api/sabbak/bookings", (req, res) => {
     const b = req.body || {};
     const pl = db.prepare("SELECT * FROM sabbak_plumbers WHERE id=?").get(b.plumber_id);
-    if (!pl) return res.status(404).json({ ok: false, error: "سباك غير موجود" });
+    if (!pl || !pl.visible) return res.status(404).json({ ok: false, error: "سباك غير موجود" });
     if (!String(b.customer_name || "").trim() || !JOB_TYPES[b.job_type]) return res.status(400).json({ ok: false, error: "الاسم ونوع الشغل مطلوبين" });
     const token = newToken();
     const r = db.prepare(`INSERT INTO sabbak_bookings (access_token,plumber_id,customer_name,job_type,area,day,time_slot,notes)
@@ -602,9 +624,12 @@ function initSabbak(app, db, deps) {
 
   // Plumber demo state (Reda Ramadan only — id 2): admin-gated (Rony only).
   // Full original portfolio titles here: this view is admin-only.
+  // Inbox rule: a direct request shows ONLY to its plumber — Reda sees his
+  // own direct requests plus all general (open) ones, never another
+  // plumber's direct request.
   app.get("/api/sabbak/plumber-demo", sabbakAdmin, (req, res) => {
     const row = db.prepare("SELECT * FROM sabbak_plumbers WHERE id=?").get(DEMO_PLUMBER_ID);
-    const open = db.prepare("SELECT id,customer_name,job_type,area,timing,description,bathrooms,estimate_min,estimate_max,created_at FROM sabbak_requests WHERE status='open' ORDER BY id DESC").all();
+    const open = db.prepare("SELECT id,customer_name,job_type,area,timing,description,bathrooms,estimate_min,estimate_max,direct_plumber_id,created_at FROM sabbak_requests WHERE status='open' AND (direct_plumber_id IS NULL OR direct_plumber_id=?) ORDER BY id DESC").all(DEMO_PLUMBER_ID);
     const bookings = db.prepare(`SELECT b.*, p.name AS plumber_name FROM sabbak_bookings b JOIN sabbak_plumbers p ON p.id=b.plumber_id WHERE b.plumber_id=? ORDER BY b.id DESC`).all(DEMO_PLUMBER_ID);
     const myOffers = db.prepare(`SELECT o.*, r.customer_name, r.job_type, r.area FROM sabbak_offers o
       JOIN sabbak_requests r ON r.id=o.request_id WHERE o.plumber_id=? ORDER BY o.id DESC`).all(DEMO_PLUMBER_ID);
@@ -665,6 +690,22 @@ function initSabbak(app, db, deps) {
       hunt: { targets: 0, note: "بانتظار أول قائمة أهداف", incoming_orders: 0, prepared_activity: 0 },
       jad_totals: jadTotals,
       figures: OFFICE_FIGURES,
+    });
+  });
+
+  // All job requests, incl. direct ones (with the addressed plumber's name)
+  // — admin only. This is how Rony sees a direct request: the public
+  // open-requests list never shows it, and the demo inbox only shows the
+  // requests addressed to Reda (or general ones).
+  app.get("/api/sabbak/admin/requests", sabbakAdmin, (req, res) => {
+    const rows = db.prepare(`SELECT r.*, p.name AS direct_plumber_name FROM sabbak_requests r
+      LEFT JOIN sabbak_plumbers p ON p.id=r.direct_plumber_id ORDER BY r.id DESC`).all();
+    res.json({
+      ok: true,
+      requests: rows.map(r => ({
+        ...r, job_type_label: JOB_TYPES[r.job_type],
+        offers_count: db.prepare("SELECT COUNT(*) c FROM sabbak_offers WHERE request_id=?").get(r.id).c,
+      })),
     });
   });
 

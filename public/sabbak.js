@@ -36,7 +36,12 @@ function estimateRange(job, baths, nature, pipes, insulation) {
 let VIEW = "home";
 let PLUMBERS = null;
 let SCROLL_TO_REQ = false; // job page CTA «اطلب سباك معتمد» → home, scrolled to the request card
-function goRequest() { SCROLL_TO_REQ = true; show("home"); }
+let PENDING_DIRECT = null; // {id, name} — the request came from a job page: it goes to THAT plumber only
+let DIRECT_JOB = null; // plumber of the job page currently open (set by vJob)
+function goRequest() {
+  PENDING_DIRECT = DIRECT_JOB ? { id: DIRECT_JOB.id, name: DIRECT_JOB.name } : null;
+  SCROLL_TO_REQ = true; show("home");
+}
 let QB = { job: null, baths: null, nature: null, pipes: null, insulation: null };
 let TOKENS = JSON.parse(localStorage.getItem("sbk_tokens") || '{"requests":[],"bookings":[],"support":[]}');
 function saveTokens() { localStorage.setItem("sbk_tokens", JSON.stringify(TOKENS)); }
@@ -180,6 +185,10 @@ async function vHome() {
   const photos = plumbers.reduce((s, p) => s + (p.photos_count || 0), 0);
   const top = plumbers.slice(0, 6);
   QB = { job: null, baths: null, nature: null, pipes: null, insulation: null };
+  // A request that arrived from a job page is addressed to THAT plumber only.
+  // Any other way into home is a general request to all 20 plumbers.
+  let directPlumber = SCROLL_TO_REQ ? PENDING_DIRECT : null;
+  PENDING_DIRECT = null;
   $("#app").innerHTML = `
   <div class="hero">
     <h1>سباك معتمد، خامات معتمدة،<br>وضمان 50 سنة على التأسيس</h1>
@@ -207,6 +216,7 @@ async function vHome() {
 
   <div class="card" id="reqCard">
     <h2>انشر طلب شغل</h2>
+    ${directPlumber ? `<div class="notice ok" id="directBox">بتطلب: <b>${esc(directPlumber.name)}</b> — الطلب ده موجّه للسباك ده بس، وهو اللي هيبعت عرضه. <button class="btn ghost small" type="button" id="clearDirect">إلغاء التوجيه — طلب عام لكل السباكين</button></div>` : ""}
     <div class="field"><label>نوع الشغل</label>
       <div class="opt-grid cols4" id="jobBtns">
         ${Object.entries(JOB_LABELS).map(([k, v]) => `<button type="button" class="opt" data-job="${k}">${v}<small>${esc(JOB_DESC[k])}</small></button>`).join("")}
@@ -314,6 +324,8 @@ async function vHome() {
   document.querySelectorAll("#insulBtns .opt").forEach((b) => (b.onclick = () => { QB.insulation = b.dataset.insul; paint(); }));
   paint();
 
+  const cd = $("#clearDirect");
+  if (cd) cd.onclick = () => { directPlumber = null; const b = $("#directBox"); if (b) b.remove(); };
   $("#rqSubmit").onclick = async () => {
     const name = $("#rqName").value.trim();
     const desc = $("#rqDesc").value.trim();
@@ -329,10 +341,11 @@ async function vHome() {
         customer_name: name, job_type: QB.job, area: $("#rqArea").value.trim() || "المحلة الكبرى",
         timing: $("#rqTiming").value, description: desc + (extra.length ? ` (${extra.join(" — ")})` : ""),
         bathrooms: QB.baths, job_nature: QB.nature, pipes: QB.pipes, insulation: QB.insulation,
+        direct_plumber_id: directPlumber ? directPlumber.id : null,
       });
       TOKENS.requests.push(j.token);
       saveTokens();
-      toast("اتنشر طلبك — السباكين المعتمدين هيبعتوا عروضهم");
+      toast(directPlumber ? `اتنشر طلبك لـ ${directPlumber.name} — هيبعت عرضه قريب` : "اتنشر طلبك — السباكين المعتمدين هيبعتوا عروضهم");
       show("requests");
     } catch (e) { toast(e.message); }
   };
@@ -443,6 +456,7 @@ async function vJob(id) {
   const j = await api("GET", "/api/sabbak/jobs/" + id);
   const job = j.job;
   const p = job.plumber;
+  DIRECT_JOB = { id: p.id, name: p.name }; // CTA «اطلب سباك معتمد» goes to THIS plumber only
   const initial = (p.name || "?").trim().charAt(0);
   const avg = p.rating_avg != null ? Math.round(p.rating_avg) : 0;
   const stars = p.rating_count > 0
@@ -483,6 +497,7 @@ async function vJob(id) {
     </div>
   </div>` : ""}
   <div class="card center">
+    <p class="muted" style="line-height:1.8">الطلب ده هيروح لـ <b>${esc(p.name)}</b> بس — وهو اللي هيبعت عرضه، وتقييمك بعد الشغل بيبني ملفه.</p>
     <button class="btn aqua block" onclick="goRequest()">اطلب سباك معتمد</button>
     <p class="small muted">الطلب مجاني — والسعر النهائي بعد المعاينة.</p>
   </div>`;
@@ -501,6 +516,7 @@ async function vRequests() {
     ${mine.length ? mine.map((rq) => `
       <div class="offer">
         <div class="who">${esc(JOB_LABELS[rq.job_type] || rq.job_type)} — ${esc(rq.area)}</div>
+        ${rq.direct_plumber_id ? `<div class="small"><span class="badge ok">طلب مباشر لـ ${esc(rq.direct_plumber_name || "")}</span></div>` : ""}
         <div class="small muted">${esc(rq.description || "")}</div>
         <div class="small muted">${rq.estimate_min == null ? "السعر بعد المعاينة" : `النطاق التقديري: ${fmt(rq.estimate_min)} – ${fmt(rq.estimate_max)} جنيه — السعر النهائي بعد المعاينة`} • الحالة: ${rq.status === "open" ? "مفتوح — مستني عروض" : rq.status === "chosen" ? "اتختار عرض" : rq.status}</div>
         ${rq.offers.length ? rq.offers.map((o) => `
@@ -688,6 +704,7 @@ async function vPlumberDemo() {
     ${j.open_requests.length ? j.open_requests.map((rq) => `
       <div class="offer">
         <div class="who">${esc(rq.job_type_label)} — ${esc(rq.area)}</div>
+        ${rq.direct_plumber_id ? `<div class="small"><span class="badge ok">طلب مباشر ليك</span></div>` : ""}
         <div class="small muted">${esc(rq.description || "")}</div>
         <div class="small muted">${rq.estimate_min == null ? "السعر بعد المعاينة" : `النطاق التقديري: ${fmt(rq.estimate_min)} – ${fmt(rq.estimate_max)} جنيه — السعر النهائي بعد المعاينة`}</div>
         <div class="field"><textarea id="of-${rq.id}" placeholder="ابعت عرضك — رسالة للعميل"></textarea></div>
