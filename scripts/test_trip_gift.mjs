@@ -9,10 +9,23 @@
 //   DB_PATH=/tmp/jadtrip/jadtherm.db PORT=3100 node server.js &
 //   BASE_URL=http://localhost:3100 DB_PATH=/tmp/jadtrip/jadtherm.db node scripts/test_trip_gift.mjs
 import { DatabaseSync } from "node:sqlite";
+import { randomBytes, scryptSync } from "node:crypto";
+
+// عزل الاختبار: فنيّان جدد خاصان بهذه المجموعة فقط (نفس تجزئة كلمة السر في server.js:
+// scrypt) — فلا تتأثر مسحوبات/نقاط هذه المجموعة بمجموعات أخرى ولا تؤثر فيها.
+const SUITE_TAG = "tr";
+function makeTech(username, name) {
+  const salt = randomBytes(16).toString("hex");
+  const hash = scryptSync("123456", salt, 64).toString("hex");
+  return db.prepare("INSERT INTO users (username,name,role,password_hash,salt,company,address,phone) VALUES (?,?,?,?,?,?,?,?)")
+    .run(username, name, "technician", hash, salt, "", "", "").lastInsertRowid;
+}
 
 const BASE = process.env.BASE_URL || "http://localhost:3100";
 const DB_PATH = process.env.DB_PATH || "/tmp/jadtrip/jadtherm.db";
 const db = new DatabaseSync(DB_PATH);
+makeTech(`reda_${SUITE_TAG}`, "رضا رمضان");
+makeTech(`ahmed_${SUITE_TAG}`, "أحمد السيد");
 
 let passed = 0, failed = 0;
 function check(name, cond, extra = "") {
@@ -42,11 +55,11 @@ console.log(`BASE=${BASE} DB=${DB_PATH}`);
 
 const admin = await login("admin", "admin123");
 const rep = await login("25253", "Gad sales2026");
-const reda = await login("reda_ramadan", "123456");
-const ahmed = await login("ahmed_elsayed", "123456");
+const reda = await login("reda_tr", "123456");
+const ahmed = await login("ahmed_tr", "123456");
 const users = await req("GET", "/api/users", admin.token);
-const redaU = users.users.find(u => u.username === "reda_ramadan");
-const ahmedU = users.users.find(u => u.username === "ahmed_elsayed");
+const redaU = users.users.find(u => u.username === "reda_tr");
+const ahmedU = users.users.find(u => u.username === "ahmed_tr");
 check("الفنيان موجودان", !!redaU && !!ahmedU);
 
 // أصناف الخلطة القياسية من الكتالوج
