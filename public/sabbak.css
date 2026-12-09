@@ -166,6 +166,10 @@ main{max-width:560px;margin:0 auto;padding:0 14px 92px}
 .stars{font-size:26px;letter-spacing:4px;cursor:pointer}
 .stars span{color:#d5dde6}
 .stars span.on{color:#ffb400}
+.offer-price{margin-top:6px;background:#eafaf3;border:1px solid #bfe8d2;border-radius:10px;padding:8px 10px;font-size:14px;color:var(--navy)}
+.cert-card{margin-top:8px;background:#fff8e1;border:1px solid #f0d48a;border-radius:12px;padding:10px 12px;font-size:14px;color:var(--navy)}
+.rate-prompt{margin-top:10px;background:#eef7ff;border:1.5px solid #9ecfec;border-radius:12px;padding:12px}
+.rate-prompt h3{margin:0 0 6px;font-size:16px;color:var(--navy)}
 .tag{
   display:inline-block;background:var(--aqua-soft);color:var(--navy);border-radius:999px;
   padding:4px 10px;font-size:12px;font-weight:700;margin:2px;

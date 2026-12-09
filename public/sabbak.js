@@ -18,7 +18,9 @@ const EST = {
   oneBath: { "new": [3750, 18000], update: [3500, 10000], other_exposed_noinsul: [4500, 6000] },
 };
 function estimateRange(job, baths, nature, pipes, insulation) {
-  if (job === "syana" || job === "tasreeb") return null;
+  // تأسيس: السعر بعد المعاينة فقط (لا نطاق تقديري) — تشطيب لسه على النطاقات
+  // القديمة لحين قرار روني. صيانة/تسريب: بعد المعاينة.
+  if (job === "tasiss" || job === "syana" || job === "tasreeb") return null;
   const b = Number(baths);
   if (b === 1 && nature) {
     if (nature === "new") return EST.oneBath["new"];
@@ -65,8 +67,11 @@ $("#lightbox").onclick = (e) => { if (e.target.id === "lightbox") $("#lightbox")
 $("#supportBtn").onclick = () => show("support");
 document.querySelectorAll("#bottomNav button").forEach((b) => (b.onclick = () => show(b.dataset.nav)));
 
-/* ---------------- hidden admin entry: 5 taps on the title ---------------- */
+/* ---------------- hidden admin entry: 5 taps on the title ----------------
+   The plumber demo is admin-gated too: the demo button opens this same
+   password dialog first, and only after unlock does it load the demo. */
 let taps = [];
+let pendingDemo = false;
 $("#brandTitle").addEventListener("click", () => {
   const now = Date.now();
   taps = taps.filter((t) => now - t < 4000);
@@ -87,7 +92,8 @@ $("#pwGo").onclick = async () => {
     $("#pwModal").classList.add("hidden");
     $("#pwInput").value = "";
     $("#pwErr").classList.add("hidden");
-    show("admin");
+    if (pendingDemo) { pendingDemo = false; show("plumber"); }
+    else show("admin");
   } catch (e) {
     $("#pwErr").classList.remove("hidden");
   }
@@ -99,10 +105,19 @@ async function adminLogout() {
   show("home");
 }
 
+/* The plumber demo is admin-only: no password, no demo. */
+function enterPlumberDemo() {
+  if (adminToken()) { show("plumber"); return; }
+  pendingDemo = true;
+  $("#pwModal").classList.remove("hidden");
+  setTimeout(() => $("#pwInput").focus(), 50);
+}
+
 /* ---------------- shared bits ---------------- */
 function badgeHtml(p) {
+  // Public cards show only verified data: badge if approved, otherwise nothing.
   if (p.badge === "approved") return '<span class="badge ok">✓ سباك معتمد</span>';
-  return '<span class="badge wait">بانتظار الاعتماد</span>';
+  return "";
 }
 function phoneHtml(p) {
   if (!p.phone_masked) return `<div class="phone">غير مقروء — بانتظار التأكيد</div>`;
@@ -119,10 +134,9 @@ function plumberCard(p) {
     <div class="avatar">${esc(initial)}</div>
     <div class="info">
       <b>${esc(p.name)}</b>${badgeHtml(p)}
-      <div class="meta">التخصص: بانتظار البيانات — ${esc(p.area)} (منطقة الإطلاق)</div>
+      <div class="meta">${esc(p.area)} (منطقة الإطلاق)</div>
       ${phoneHtml(p)}
-      <div class="meta">الخبرة: — بانتظار البيانات — الانضمام: —</div>
-      <div class="meta">${p.rating_count > 0 ? `تقييمات موثقة: ${p.rating_count}` : "لسه مفيش تقييم"} — شغلانات: ${p.jobs_count ?? "—"}</div>
+      <div class="meta">${p.rating_count > 0 ? `تقييمات موثقة: ${p.rating_count}` : "لسه مفيش تقييم"}${p.jobs_count != null ? ` — شغلانات: ${p.jobs_count}` : ""}</div>
       <div class="thumbs">${thumbs}</div>
       <div class="mt"><button class="btn aqua small" onclick="show('profile', ${p.id})">شوف ملفه واحجز معاد</button></div>
     </div>
@@ -266,8 +280,8 @@ async function vHome() {
   </div>
 
   <div class="card center">
-    <button class="btn ghost" onclick="show('plumber')">دخول السباك (تجريبي)</button>
-    <p class="small muted" style="margin:8px 0 0">عرض تجريبي لملف سباك واحد — رضا رمضان.</p>
+    <button class="btn ghost" onclick="enterPlumberDemo()">دخول السباك (تجريبي)</button>
+    <p class="small muted" style="margin:8px 0 0">عرض تجريبي لملف سباك واحد — رضا رمضان — للإدارة فقط.</p>
   </div>`;
 
   // --- quote builder wiring ---
@@ -365,7 +379,7 @@ async function vProfile(id) {
         <div class="meta">${p.rating_count > 0 ? `تقييمات موثقة: ${p.rating_count}` : "لسه مفيش تقييم"} — شغلانات: ${p.jobs_count ?? "—"}</div>
       </div>
     </div>
-    <h3>صور الشغل ${p.photos_count > 0 ? `(${p.photos_count} صورة حقيقية)` : "(بانتظار الصور)"}</h3>
+    <h3>صور الشغل ${p.photos_count > 0 ? `(${p.photos_count} صورة حقيقية)` : "(لسه مفيش صور)"}</h3>
     ${p.portfolio && p.portfolio.length ? p.portfolio.map((g) => `
       <div class="opt-label">${esc(g.job)}</div>
       <div class="portfolio-grid">${g.photos.map((u) => `<img src="${esc(u)}" alt="" loading="lazy" onclick="openLb('${esc(u)}')">`).join("")}</div>
@@ -431,7 +445,7 @@ async function vRequests() {
         ${rq.offers.length ? rq.offers.map((o) => `
           <div class="qa">
             <b>${esc(o.plumber_name)}</b> ${o.badge === "approved" ? "✓ سباك معتمد" : ""} — ${esc(o.message)}
-            <div class="small muted">السعر بيتحدد بعد المعاينة — العرض ده رسالة بس.</div>
+            ${o.price != null ? `<div class="offer-price"><b>السعر: ${fmt(o.price)} جنيه</b>${o.duration_days != null ? ` — مدة الشغل: ${o.duration_days} يوم` : ""}${o.material ? ` — الخامة: ${esc(o.material)}` : ""}</div>` : `<div class="small muted">السعر بيتحدد بعد المعاينة — العرض ده رسالة بس.</div>`}
             ${o.questions.map((q) => `<div>س: ${esc(q.question)}${q.answer ? `<br>ج: ${esc(q.answer)}` : "<br><span class='muted'>لسه مردش</span>"}</div>`).join("")}
             <div class="mt" style="display:flex;gap:8px;flex-wrap:wrap">
               <input id="q-${o.id}" placeholder="اسأل السباك سؤال..." style="flex:1;border:1px solid #e2e9f2;border-radius:10px;padding:8px">
@@ -478,9 +492,13 @@ async function vBookings() {
         <div class="small muted">${esc(b.area)} — ${esc(b.day || "اليوم لسه")} — ${esc(b.time_slot || "")}</div>
         <div class="small muted">الحالة: ${b.status === "new" ? "جديد — مستني تأكيد السباك" : b.status === "accepted" ? "اتقبل" : "خلص"}</div>
         ${b.job_type === "tasiss" ? `<div class="small" style="color:#1d9e6c">ضمان 50 سنة على التأسيس</div>` : ""}
+        ${b.certificate ? `<div class="cert-card">
+          <b>📜 شهادة ضمان «سباكك» — ${esc(b.certificate.certificate_no)}</b>
+          <div class="small">${esc(b.certificate.coverage)}</div>
+        </div>` : ""}
         ${b.status === "done" ? `
-          <div class="mt">
-            <div class="opt-label">قيّم الشغل</div>
+          <div class="rate-prompt">
+            <h3>قيّم شغل السباك بالنجوم — تقييمك بيبني ملفه</h3>
             <div class="stars" id="stars-${b.id}">${[1, 2, 3, 4, 5].map((n) => `<span data-n="${n}" onclick="rateStars(${b.id}, ${n})">★</span>`).join("")}</div>
             <div class="field"><input id="rc-${b.id}" placeholder="قول رأيك في الشغل (اختياري)"></div>
             <button class="btn aqua small mt" onclick="sendRate(${b.id}, '${b._token}')">ابعت التقييم</button>
@@ -546,7 +564,7 @@ async function vSupport() {
   $("#app").innerHTML = `
   <div class="card">
     <h2>خدمة العملاء</h2>
-    <p class="muted small" style="margin:0">رقم خدمة العملاء — تواصل من داخل التطبيق. بنرد من بيانات التطبيق الحقيقية، ولو معرفناش نرد سؤالك بيتحول للمسؤول.</p>
+    <p class="muted small" style="margin:0">رقم خدمة العملاء: <a href="tel:01010868406" style="direction:ltr;display:inline-block">01010868406</a> — أو اسأل من هنا من داخل التطبيق. بنرد من بيانات التطبيق الحقيقية، ولو معرفناش نرد سؤالك بيتحول للمسؤول.</p>
     <div class="field"><label>سؤالك</label><textarea id="spQ" placeholder="مثال: الضمان بيغطي إيه؟ أو: عايز أحجز كشف تسريب"></textarea></div>
     <button class="btn aqua block mt" id="spSend">ابعت سؤالك</button>
     <div class="mt" style="display:flex;gap:8px;flex-wrap:wrap">
@@ -575,8 +593,16 @@ async function vSupport() {
 }
 
 async function vPlumberDemo() {
+  if (!adminToken()) { enterPlumberDemo(); return; }
   loading();
-  const j = await api("GET", "/api/sabbak/plumber-demo");
+  let j;
+  try {
+    j = await api("GET", "/api/sabbak/plumber-demo", null, true);
+  } catch (e) {
+    sessionStorage.removeItem("sbk_admin");
+    toast("دخول السباك للإدارة بس — ادخل كلمة السر");
+    return show("home");
+  }
   const p = j.plumber;
   const wm = document.createElement("div");
   wm.className = "watermark";
@@ -602,7 +628,10 @@ async function vPlumberDemo() {
         <div class="who">${esc(rq.job_type_label)} — ${esc(rq.area)}</div>
         <div class="small muted">${esc(rq.description || "")}</div>
         <div class="small muted">${rq.estimate_min == null ? "السعر بعد المعاينة" : `النطاق التقديري: ${fmt(rq.estimate_min)} – ${fmt(rq.estimate_max)} جنيه — السعر النهائي بعد المعاينة`}</div>
-        <div class="field"><textarea id="of-${rq.id}" placeholder="ابعت عرضك — رسالة للعميل (السعر بعد المعاينة)"></textarea></div>
+        <div class="field"><textarea id="of-${rq.id}" placeholder="ابعت عرضك — رسالة للعميل"></textarea></div>
+        <div class="field"><label>السعر (جنيه) — مطلوب</label><input id="ofp-${rq.id}" type="number" min="1" inputmode="numeric" placeholder="مثال: 5000"></div>
+        <div class="field"><label>مدة الشغل (أيام) — اختياري</label><input id="ofd-${rq.id}" type="number" min="1" inputmode="numeric" placeholder="مثال: 3"></div>
+        <div class="field"><label>نوع الخامة — اختياري</label><input id="ofm-${rq.id}" placeholder="مثال: مواسير بولي معزولة"></div>
         <button class="btn aqua small mt" onclick="sendOffer(${rq.id})">ابعت العرض</button>
       </div>
     `).join("") : `<p class="muted">مفيش طلبات مفتوحة دلوقتي — أول ما عميل ينشر طلب هيظهر هنا. صيد المكتب لسه: بانتظار أول قائمة أهداف.</p>`}
@@ -612,7 +641,7 @@ async function vPlumberDemo() {
     ${j.my_offers.length ? j.my_offers.map((o) => `
       <div class="offer">
         <div class="who">${esc(o.customer_name)} — ${esc(o.job_type_label)} — ${esc(o.area)}</div>
-        <div class="small muted">عرضك: ${esc(o.message)}</div>
+        <div class="small muted">عرضك: ${esc(o.message)}${o.price != null ? ` — <b>السعر: ${fmt(o.price)} جنيه</b>${o.duration_days != null ? ` — ${o.duration_days} يوم` : ""}${o.material ? ` — ${esc(o.material)}` : ""}` : ""}</div>
         ${o.questions.length ? o.questions.map((q) => `
           <div class="qa">
             <div><b>س:</b> ${esc(q.question)}</div>
@@ -633,8 +662,10 @@ async function vPlumberDemo() {
         <div class="who">${esc(b.customer_name)} — ${esc(b.job_type_label)}</div>
         <div class="small muted">${esc(b.area)} — ${esc(b.day || "")} ${esc(b.time_slot || "")} — ${esc(b.notes || "")}</div>
         <div class="small muted">الحالة: ${b.status === "new" ? "جديد" : b.status === "accepted" ? "اتقبل" : "خلص"}</div>
-        ${b.status !== "done" ? `<div class="mt" style="display:flex;gap:8px">
+        ${b.certificate ? `<div class="cert-card"><b>📜 شهادة ضمان «سباكك» — ${esc(b.certificate.certificate_no)}</b><div class="small">${esc(b.certificate.coverage)}</div></div>` : ""}
+        ${b.status !== "done" ? `<div class="mt" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
           ${b.status === "new" ? `<button class="btn aqua small" onclick="setBk(${b.id}, 'accepted')">قبول</button>` : ""}
+          <label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="cf-${b.id}"> أكّدت على الزبون إن التقييم مهم لملفي</label>
           <button class="btn small" onclick="setBk(${b.id}, 'done')">تم الشغل</button>
         </div>` : ""}
       </div>
@@ -670,22 +701,33 @@ async function answerQ(offerId, questionId) {
   const a = $("#aq-" + questionId).value.trim();
   if (!a) return toast("اكتب الرد");
   try {
-    await api("POST", `/api/sabbak/offers/${offerId}/answer`, { question_id: questionId, answer: a });
+    await api("POST", `/api/sabbak/offers/${offerId}/answer`, { question_id: questionId, answer: a }, true);
     toast("اتبعت ردك للعميل");
     show("plumber");
   } catch (e) { toast(e.message); }
 }
 async function sendOffer(reqId) {
   const msg = $("#of-" + reqId).value.trim();
+  const price = Number($("#ofp-" + reqId).value);
+  const durRaw = $("#ofd-" + reqId).value.trim();
+  const material = $("#ofm-" + reqId).value.trim();
   if (!msg) return toast("اكتب رسالة العرض");
+  if (!Number.isFinite(price) || price <= 0) return toast("اكتب سعر العرض — لازم يكون أكبر من صفر");
   try {
-    await api("POST", "/api/sabbak/offers", { request_id: reqId, plumber_id: 2, message: msg });
+    await api("POST", "/api/sabbak/offers", { request_id: reqId, plumber_id: 2, message: msg, price,
+      duration_days: durRaw === "" ? null : Number(durRaw), material: material || null }, true);
     toast("اتبعت عرضك للعميل");
     show("plumber");
   } catch (e) { toast(e.message); }
 }
 async function setBk(id, st) {
-  try { await api("POST", `/api/sabbak/bookings/${id}/status`, { status: st }); toast(st === "done" ? "اتسجل إن الشغل خلص" : "اتقبل الحجز"); show("plumber"); }
+  const body = { status: st };
+  if (st === "done") {
+    const cf = $("#cf-" + id);
+    if (!cf || !cf.checked) return toast("أكّد الأول إنك قلت للزبون إن التقييم مهم لملفك");
+    body.rating_confirmed = true;
+  }
+  try { await api("POST", `/api/sabbak/bookings/${id}/status`, body, true); toast(st === "done" ? "اتسجل إن الشغل خلص" : "اتقبل الحجز"); show("plumber"); }
   catch (e) { toast(e.message); }
 }
 
@@ -693,15 +735,16 @@ async function setBk(id, st) {
 async function vAdmin() {
   if (!adminToken()) { show("home"); return; }
   loading();
-  let ov, apps, photos, sup, tasks, plumbersFull;
+  let ov, apps, photos, sup, tasks, plumbersFull, certs;
   try {
-    [ov, apps, photos, sup, tasks, plumbersFull] = await Promise.all([
+    [ov, apps, photos, sup, tasks, plumbersFull, certs] = await Promise.all([
       api("GET", "/api/sabbak/admin/overview", null, true),
       api("GET", "/api/sabbak/admin/applications", null, true),
       api("GET", "/api/sabbak/admin/work-photos", null, true),
       api("GET", "/api/sabbak/admin/support", null, true),
       api("GET", "/api/sabbak/admin/office-tasks", null, true),
       api("GET", "/api/sabbak/admin/plumbers", null, true),
+      api("GET", "/api/sabbak/admin/certificates", null, true),
     ]);
   } catch (e) {
     sessionStorage.removeItem("sbk_admin");
@@ -736,6 +779,18 @@ async function vAdmin() {
       الضمان من رقم: <b>${ov.figures.warrantyFrom}</b> — ${esc(ov.figures.hurghadaTrip)}
       ${ov.jad_totals ? `<br>كوبونات متاحة دلوقتي: <b>${ov.jad_totals.couponsAvailable}</b> من ${ov.jad_totals.coupons} — شغل مسجل: <b>${ov.jad_totals.jobs}</b>` : `<br>الأرقام الحية: بانتظار الربط`}
     </div>
+  </div>
+
+  <div class="card">
+    <h2>شهادات ضمان «سباكك» (${certs.certificates.length})</h2>
+    <p class="muted small" style="margin:0 0 10px;line-height:1.8">بتطلع تلقائياً لما شغل تأسيس يخلص — سلسلة SBK-1001… (مش سلسلة شهادات جاد الورقية).</p>
+    ${certs.certificates.length ? certs.certificates.map((c) => `
+      <div class="offer">
+        <div class="who">📜 ${esc(c.certificate_no)} — ${esc(c.plumber_name)}</div>
+        <div class="small" style="line-height:1.7">${esc(c.coverage)}</div>
+        <div class="small muted">العميل: ${esc(c.customer_name)} — حجز #${c.booking_id}</div>
+      </div>
+    `).join("") : `<p class="muted">لسه مفيش شهادات — أول شهادة بتطلع لما أول شغل تأسيس يخلص.</p>`}
   </div>
 
   <div class="card">

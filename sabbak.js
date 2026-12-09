@@ -56,14 +56,17 @@ const OFFICE_FIGURES = {
 
 // Verified HomeRun estimate ranges (EGP) — lookup table, NOT a formula.
 // The ranges wobble (2 baths min < 1 bath min): historical averages.
+// تشطيب ONLY still uses them (Rony's decision pending); تأسيس returns null
+// («السعر بعد المعاينة») — no invented prices.
 const ESTIMATE = {
   base: [2000, 37500],
   baths: { 1: [3750, 12000], 2: [3350, 12000], 3: [800, 30000], 4: [2000, 37500], 5: [700, 65000] },
   oneBath: { "new": [3750, 18000], update: [3500, 10000], other_exposed_noinsul: [4500, 6000] },
 };
 function sabbakEstimate(jobType, bathrooms, nature, pipes, insulation) {
-  // No numeric range for maintenance / leak detection: the verified HomeRun ranges are foundation (تأسيس) ranges. Price after inspection only.
-  if (jobType === "syana" || jobType === "tasreeb") return null;
+  // No numeric range for تأسيس / صيانة / كشف تسريب: price after inspection only.
+  // تشطيب keeps the old HomeRun ranges until Rony decides otherwise.
+  if (jobType === "tasiss" || jobType === "syana" || jobType === "tasreeb") return null;
   const b = Number(bathrooms);
   if (b === 1 && nature) {
     if (nature === "new") return ESTIMATE.oneBath["new"];
@@ -139,6 +142,11 @@ function initSabbak(app, db, deps) {
       status TEXT DEFAULT 'open', created_at TEXT DEFAULT (datetime('now')));
     CREATE TABLE IF NOT EXISTS sabbak_admin_sessions (
       token TEXT PRIMARY KEY, expires_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS sabbak_certificates (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, certificate_no TEXT UNIQUE NOT NULL,
+      booking_id INTEGER NOT NULL UNIQUE, plumber_id INTEGER NOT NULL,
+      customer_name TEXT NOT NULL, job_type TEXT NOT NULL, area TEXT DEFAULT 'المحلة الكبرى',
+      issued_at TEXT DEFAULT (datetime('now')));
   `);
 
   // Migration for DBs created before the visibility rule (Rony 2026-12-08 23:11):
@@ -148,6 +156,17 @@ function initSabbak(app, db, deps) {
     if (!cols.includes("visible")) db.exec("ALTER TABLE sabbak_plumbers ADD COLUMN visible INTEGER DEFAULT 0");
     if (!cols.includes("jad_core")) db.exec("ALTER TABLE sabbak_plumbers ADD COLUMN jad_core INTEGER DEFAULT 0");
   } catch (e) { console.error("[sabbak] visibility migration failed:", e.message); }
+
+  // Migration (2026-12-09): offers carry a price; bookings track the rating
+  // prompt; certificates table (created above for fresh DBs).
+  try {
+    const oCols = db.prepare("PRAGMA table_info(sabbak_offers)").all().map(c => c.name);
+    if (!oCols.includes("price")) db.exec("ALTER TABLE sabbak_offers ADD COLUMN price REAL");
+    if (!oCols.includes("duration_days")) db.exec("ALTER TABLE sabbak_offers ADD COLUMN duration_days INTEGER");
+    if (!oCols.includes("material")) db.exec("ALTER TABLE sabbak_offers ADD COLUMN material TEXT");
+    const bCols = db.prepare("PRAGMA table_info(sabbak_bookings)").all().map(c => c.name);
+    if (!bCols.includes("rating_prompted")) db.exec("ALTER TABLE sabbak_bookings ADD COLUMN rating_prompted INTEGER DEFAULT 0");
+  } catch (e) { console.error("[sabbak] offers/bookings migration failed:", e.message); }
 
   // Seed once, from data/sabbak-seed.json (48 real plumbers + 53 real photos).
   try {
@@ -165,7 +184,21 @@ function initSabbak(app, db, deps) {
   } catch (e) { console.error("[sabbak] seed failed:", e.message); }
 
   // ---------------------------------------------------------- helpers
-  function publicPlumber(row, withPhotos) {
+  // Public portfolio titles show job type + area ONLY: real customer names
+  // are stripped (stored titles are untouched — admin keeps the originals).
+  function publicPortfolioTitle(title) {
+    let t = String(title || "");
+    t = t.replace(/شهادة الضمان\s*\d+/g, ""); // Jad paper series — never in سباكك public views
+    t = t.replace(/أستاذ\s+أشرف\s+البنداري|أشرف\s+البنداري/g, "");
+    t = t.replace(/الاستاذ\s+مسعد\s+دومه|مسعد\s+دومه/g, "");
+    t = t.replace(/الحاج\s+عزت\s+اسماعيل|عزت\s+اسماعيل/g, "");
+    t = t.replace(/أستاذ\s+\S+|الاستاذ\s+\S+|الحاج\s+\S+/g, ""); // any leftover «أستاذ/الحاج …» name fragment
+    t = t.replace(/—\s*،/g, "—").replace(/،\s*—/g, "—").replace(/،{2,}/g, "،"); // stray commas left by the removals
+    t = t.replace(/\s*[—–-]\s*[—–-]\s*/g, " — ").replace(/\s{2,}/g, " ").trim();
+    t = t.replace(/^[—–-]\s*/, "").replace(/\s*[—–-]\s*$/, "").trim();
+    return t || "شغل سباكة";
+  }
+  function publicPlumber(row, withPhotos, fullTitles) {
     const out = {
       id: row.id, name: row.name, badge: row.badge, area: row.area,
       phone_masked: maskPhone(row.phone), phone_status: row.phone_status,
@@ -176,12 +209,13 @@ function initSabbak(app, db, deps) {
     if (withPhotos) {
       const photos = db.prepare("SELECT job_title, photo_path FROM sabbak_portfolio WHERE plumber_id=? ORDER BY sort_order").all(row.id);
       out.photos_count = photos.length;
-      out.photos_sample = photos.slice(0, 3).map(p => ({ url: p.photo_path, job: p.job_title, verified: true }));
+      out.photos_sample = photos.slice(0, 3).map(p => ({ url: p.photo_path, job: fullTitles ? p.job_title : publicPortfolioTitle(p.job_title), verified: true }));
       // group portfolio by job for the profile view
       out.portfolio = [];
       for (const p of photos) {
-        let g = out.portfolio.find(x => x.job === p.job_title);
-        if (!g) { g = { job: p.job_title, photos: [] }; out.portfolio.push(g); }
+        const title = fullTitles ? p.job_title : publicPortfolioTitle(p.job_title);
+        let g = out.portfolio.find(x => x.job === title);
+        if (!g) { g = { job: title, photos: [] }; out.portfolio.push(g); }
         g.photos.push(p.photo_path);
       }
     } else {
@@ -196,9 +230,9 @@ function initSabbak(app, db, deps) {
   function faqAnswer(text) {
     const t = String(text || "");
     if (/ضمان/.test(t))
-      return "الضمان 50 سنة على التأسيس بس — مش على التشطيب ولا الصيانة. شهادة الضمان بتطلع للشغل اللي اتعمل بخامات معتمدة، وبتتوثق بصور الشغل واسم السباك اللي نفذه.";
+      return "الضمان 50 سنة على التأسيس بس — مش على التشطيب ولا الصيانة. شهادة ضمان «سباكك» بتطلع تلقائياً برقم (SBK-…) لما شغل التأسيس يخلص، وبتبقى ظاهرة على الحجز باسم السباك اللي نفذه وتاريخ الشغل.";
     if (/سعر|أسعار|بكام|تكلفة|فلوس/.test(t))
-      return "السعر النهائي بيتحدد بعد المعاينة. التطبيق بيعرض نطاق تقديري بس (مكتوب عليه «نطاق تقديري — السعر النهائي بعد المعاينة»)، والسباك بيبعت عرضه بعد ما يشوف الشغل.";
+      return "السعر النهائي بيتحدد بعد المعاينة — مفيش سعر تقديري قبلها. السباك بيبعت عرضه بالسعر ومدة الشغل بعد ما يشوف الشغل، وتقدر تقارن العروض بالسعر وتختار.";
     if (/احجز|اطلب|عايز سباك|محتاج سباك/.test(t))
       return "اطلب سباك في ٣ خطوات: اوصف اللي محتاجه، السباكين المعتمدين يبعتوا عروضهم، قارن العروض والتقييمات واختار. الطلب مجاني، والسعر بعد المعاينة.";
     if (/سباك|معتمد/.test(t))
@@ -206,6 +240,29 @@ function initSabbak(app, db, deps) {
     if (/كشف|تسريب|تنقيط/.test(t))
       return "خدمة كشف تسريب المياه: جهاز بيحدد مكان التسريب بالظبط جوّه المواسير من غير تكسير عشوائي في الأرضيات والحوائط — وبيوفر وقت ومجهود. منطقة الخدمة: المحلة الكبرى – الشعبية. لو عايز تحجز معاد، ابعت طلبك وهيتحول للمسؤول يحجز معاك.";
     return null;
+  }
+
+  // Warranty certificates (سباكك series SBK-1001… — NOT the Jad paper series).
+  // Issued automatically only when a تأسيس booking flips to done.
+  function certificateCoverage(cert, plumberName) {
+    return `ضمان 50 سنة على التأسيس — تنفيذ: ${plumberName} — ${JOB_TYPES[cert.job_type] || cert.job_type} — ${cert.area} — بتاريخ ${String(cert.issued_at || "").slice(0, 10)}`;
+  }
+  function issueCertificate(bk) {
+    const existing = db.prepare("SELECT * FROM sabbak_certificates WHERE booking_id=?").get(bk.id);
+    if (existing) return existing;
+    const last = db.prepare("SELECT certificate_no FROM sabbak_certificates ORDER BY id DESC LIMIT 1").get();
+    let n = 1001;
+    if (last) { const m = String(last.certificate_no).match(/(\d+)$/); if (m) n = Number(m[1]) + 1; }
+    const no = `SBK-${n}`;
+    db.prepare(`INSERT INTO sabbak_certificates (certificate_no,booking_id,plumber_id,customer_name,job_type,area)
+      VALUES (?,?,?,?,?,?)`).run(no, bk.id, bk.plumber_id, bk.customer_name, bk.job_type, bk.area);
+    return db.prepare("SELECT * FROM sabbak_certificates WHERE booking_id=?").get(bk.id);
+  }
+  function certificateForBooking(bookingId) {
+    const cert = db.prepare("SELECT * FROM sabbak_certificates WHERE booking_id=?").get(bookingId);
+    if (!cert) return null;
+    const pl = db.prepare("SELECT name FROM sabbak_plumbers WHERE id=?").get(cert.plumber_id);
+    return { ...cert, plumber_name: pl ? pl.name : "", coverage: certificateCoverage(cert, pl ? pl.name : "") };
   }
 
   // Admin gate: Jad admin JWT OR hidden-entry sabbak token. Rony is sole admin.
@@ -269,7 +326,7 @@ function initSabbak(app, db, deps) {
     if (!token) return res.json({ ok: true, requests: [] });
     const rows = db.prepare("SELECT * FROM sabbak_requests WHERE access_token=? ORDER BY id DESC").all(token);
     const out = rows.map(rq => {
-      const offers = db.prepare("SELECT o.*, p.name AS plumber_name, p.badge FROM sabbak_offers o JOIN sabbak_plumbers p ON p.id=o.plumber_id WHERE o.request_id=? ORDER BY o.id").all(rq.id)
+      const offers = db.prepare("SELECT o.*, p.name AS plumber_name, p.badge FROM sabbak_offers o JOIN sabbak_plumbers p ON p.id=o.plumber_id WHERE o.request_id=? ORDER BY CASE WHEN o.price IS NULL THEN 1 ELSE 0 END, o.price ASC, o.id").all(rq.id)
         .map(o => ({
           ...o, plumber_name: o.plumber_name, badge: o.badge,
           questions: db.prepare("SELECT * FROM sabbak_questions WHERE offer_id=? ORDER BY id").all(o.id),
@@ -298,17 +355,23 @@ function initSabbak(app, db, deps) {
     res.json({ ok: true, booking_id: bk.lastInsertRowid, booking_token: token });
   });
 
-  // Offers: demo only — the demo plumber is Reda Ramadan (id 2) until real
-  // plumber sign-in exists. Offers carry NO price: price after inspection.
+  // Offers: price is required (single number, > 0) + optional duration/material.
+  // Admin-gated (Rony only): only he can send offers as the demo plumber.
   const DEMO_PLUMBER_ID = 2;
-  app.post("/api/sabbak/offers", (req, res) => {
+  app.post("/api/sabbak/offers", sabbakAdmin, (req, res) => {
     const b = req.body || {};
     const rq = db.prepare("SELECT * FROM sabbak_requests WHERE id=? AND status='open'").get(b.request_id);
     if (!rq) return res.status(404).json({ ok: false, error: "الطلب غير موجود أو مغلق" });
     if (Number(b.plumber_id) !== DEMO_PLUMBER_ID) return res.status(403).json({ ok: false, error: "دخول السباكين الحقيقي لسه في مرحلة لاحقة — العرض التجريبي لرضا رمضان بس" });
     if (!String(b.message || "").trim()) return res.status(400).json({ ok: false, error: "اكتب رسالة العرض" });
-    const r = db.prepare("INSERT INTO sabbak_offers (request_id,plumber_id,message) VALUES (?,?,?)")
-      .run(rq.id, DEMO_PLUMBER_ID, String(b.message).trim());
+    const price = Number(b.price);
+    if (!Number.isFinite(price) || price <= 0) return res.status(400).json({ ok: false, error: "السعر مطلوب — اكتب سعر العرض (أكبر من صفر)" });
+    const duration = b.duration_days === undefined || b.duration_days === null || b.duration_days === ""
+      ? null : Number(b.duration_days);
+    if (duration !== null && (!Number.isInteger(duration) || duration <= 0)) return res.status(400).json({ ok: false, error: "مدة الشغل لازم تكون عدد أيام صحيح" });
+    const material = String(b.material || "").trim() || null;
+    const r = db.prepare("INSERT INTO sabbak_offers (request_id,plumber_id,message,price,duration_days,material) VALUES (?,?,?,?,?,?)")
+      .run(rq.id, DEMO_PLUMBER_ID, String(b.message).trim(), price, duration, material);
     res.json({ ok: true, id: r.lastInsertRowid });
   });
   app.post("/api/sabbak/offers/:id/questions", (req, res) => {
@@ -318,7 +381,9 @@ function initSabbak(app, db, deps) {
     const r = db.prepare("INSERT INTO sabbak_questions (offer_id,question) VALUES (?,?)").run(offer.id, String(req.body.question).trim());
     res.json({ ok: true, id: r.lastInsertRowid });
   });
-  app.post("/api/sabbak/offers/:id/answer", (req, res) => {
+  // Answering a customer question as the demo plumber is also admin-gated
+  // (same lock as offers/status: only Rony acts as Reda in the demo).
+  app.post("/api/sabbak/offers/:id/answer", sabbakAdmin, (req, res) => {
     const offer = db.prepare("SELECT * FROM sabbak_offers WHERE id=?").get(req.params.id);
     if (!offer || offer.plumber_id !== DEMO_PLUMBER_ID) return res.status(404).json({ ok: false, error: "العرض غير موجود" });
     const qid = Number((req.body || {}).question_id);
@@ -347,16 +412,27 @@ function initSabbak(app, db, deps) {
     if (!token) return res.json({ ok: true, bookings: [] });
     const rows = db.prepare(`SELECT b.*, p.name AS plumber_name, p.badge FROM sabbak_bookings b
       JOIN sabbak_plumbers p ON p.id=b.plumber_id WHERE b.access_token=? ORDER BY b.id DESC`).all(token);
-    res.json({ ok: true, bookings: rows.map(r => ({ ...r, job_type_label: JOB_TYPES[r.job_type] })) });
+    res.json({ ok: true, bookings: rows.map(r => ({ ...r, job_type_label: JOB_TYPES[r.job_type], certificate: certificateForBooking(r.id) })) });
   });
-  app.post("/api/sabbak/bookings/:id/status", (req, res) => {
+  // Admin-gated: only Rony can mark a booking done (demo plumber). Marking
+  // done requires the plumber's confirmation that he told the customer the
+  // rating matters for his file (rating_confirmed) — stored as rating_prompted.
+  // A تأسيس booking flipping to done issues a سباكك certificate (SBK-1001…).
+  app.post("/api/sabbak/bookings/:id/status", sabbakAdmin, (req, res) => {
     const bk = db.prepare("SELECT * FROM sabbak_bookings WHERE id=?").get(req.params.id);
     if (!bk) return res.status(404).json({ ok: false, error: "الحجز غير موجود" });
     if (bk.plumber_id !== DEMO_PLUMBER_ID) return res.status(403).json({ ok: false, error: "غير مسموح" });
     const st = String((req.body || {}).status || "");
     if (!["accepted", "done"].includes(st)) return res.status(400).json({ ok: false, error: "حالة غير صحيحة" });
+    if (st === "done" && !(req.body || {}).rating_confirmed)
+      return res.status(400).json({ ok: false, error: "أكّد الأول إنك قلت للزبون إن التقييم مهم لملفك" });
     db.prepare("UPDATE sabbak_bookings SET status=? WHERE id=?").run(st, bk.id);
-    res.json({ ok: true });
+    let certificate = null;
+    if (st === "done") {
+      db.prepare("UPDATE sabbak_bookings SET rating_prompted=1 WHERE id=?").run(bk.id);
+      if (bk.job_type === "tasiss") { issueCertificate(bk); certificate = certificateForBooking(bk.id); }
+    }
+    res.json({ ok: true, certificate });
   });
   app.post("/api/sabbak/bookings/:id/rate", (req, res) => {
     const bk = db.prepare("SELECT * FROM sabbak_bookings WHERE id=?").get(req.params.id);
@@ -413,6 +489,7 @@ function initSabbak(app, db, deps) {
       ok: true, id: r.lastInsertRowid, token,
       escalated: !answer,
       answer: answer || "تم تحويل سؤالك للمسؤول وهيرد عليك",
+      support_phone: "01010868406",
       notice: isLeak ? "طلب كشف التسريب بيحتاج حجز بشري — اتحول للمسؤول." : null,
     });
   });
@@ -439,8 +516,9 @@ function initSabbak(app, db, deps) {
       notice: "تم تحويل طلبك للمسؤول وهيرد عليك" });
   });
 
-  // Plumber demo state (Reda Ramadan only — id 2): his inbox + his points.
-  app.get("/api/sabbak/plumber-demo", (req, res) => {
+  // Plumber demo state (Reda Ramadan only — id 2): admin-gated (Rony only).
+  // Full original portfolio titles here: this view is admin-only.
+  app.get("/api/sabbak/plumber-demo", sabbakAdmin, (req, res) => {
     const row = db.prepare("SELECT * FROM sabbak_plumbers WHERE id=?").get(DEMO_PLUMBER_ID);
     const open = db.prepare("SELECT id,customer_name,job_type,area,timing,description,bathrooms,estimate_min,estimate_max,created_at FROM sabbak_requests WHERE status='open' ORDER BY id DESC").all();
     const bookings = db.prepare(`SELECT b.*, p.name AS plumber_name FROM sabbak_bookings b JOIN sabbak_plumbers p ON p.id=b.plumber_id WHERE b.plumber_id=? ORDER BY b.id DESC`).all(DEMO_PLUMBER_ID);
@@ -455,10 +533,10 @@ function initSabbak(app, db, deps) {
     } catch {}
     res.json({
       ok: true,
-      plumber: publicPlumber(row, true),
+      plumber: publicPlumber(row, true, true),
       open_requests: open.map(r => ({ ...r, job_type_label: JOB_TYPES[r.job_type] })),
       my_offers: myOffers.map(o => ({ ...o, job_type_label: JOB_TYPES[o.job_type] })),
-      bookings: bookings.map(b => ({ ...b, job_type_label: JOB_TYPES[b.job_type] })),
+      bookings: bookings.map(b => ({ ...b, job_type_label: JOB_TYPES[b.job_type], certificate: certificateForBooking(b.id) })),
       jad_points: jadPoints,
     });
   });
@@ -583,6 +661,13 @@ function initSabbak(app, db, deps) {
         .run(w.plumber_id, w.job_title, pub, maxSort + 1);
     }
     res.json({ ok: true });
+  });
+
+  // Warranty certificates issued by سباكك (SBK-1001…) — admin only.
+  app.get("/api/sabbak/admin/certificates", sabbakAdmin, (req, res) => {
+    const rows = db.prepare(`SELECT c.*, p.name AS plumber_name FROM sabbak_certificates c
+      JOIN sabbak_plumbers p ON p.id=c.plumber_id ORDER BY c.id DESC`).all();
+    res.json({ ok: true, certificates: rows.map(c => ({ ...c, coverage: certificateCoverage(c, c.plumber_name) })) });
   });
 
   // Escalation inbox (support questions + leak-detection requests).
