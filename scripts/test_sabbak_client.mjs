@@ -83,11 +83,40 @@ check("carousel renders 6 dots", dots === 6, `dot buttons=${dots}`);
 check("hero headline present", dom.includes("سباك معتمد، خامات معتمدة"));
 check("request card present (home content below carousel)", dom.includes("انشر طلب شغل"));
 check("bottom nav present («حسابي»)", dom.includes("حسابي"));
+check("bottom nav has filters tab (data-nav=filters)", dom.includes('data-nav="filters"'));
 check("admin login has show/hide eye (#pwEye)", dom.includes('id="pwEye"'));
 check("admin login has reset link (#pwForgot)", dom.includes('id="pwForgot"'));
 check("reset form fields + eyes present (#rsPhone/#rsPw/#rsPw2/#rsEye/#rsEye2)",
   dom.includes('id="rsPhone"') && dom.includes('id="rsPw"') && dom.includes('id="rsPw2"')
     && dom.includes('id="rsEye"') && dom.includes('id="rsEye2"'));
+
+// ---- Filters tab (?view=filters): Rony 2026-12-09 15:24 ----
+// The tab renders on its own: install + maintenance services, Alaa
+// inside, direct-order button, price after inspection, no error card.
+console.log("\n== filters tab render (?view=filters) ==");
+const furl = `${BASE}/sabbak.html?view=filters`;
+let fdom = "";
+try {
+  const { stdout } = await execFileAsync(chrome, [
+    "--headless=new", "--disable-gpu", "--no-sandbox", "--disable-dev-shm-usage",
+    "--dump-dom", "--virtual-time-budget=20000", "--window-size=390,844", furl,
+  ], { timeout: 90000, maxBuffer: 64 * 1024 * 1024 });
+  fdom = stdout;
+} catch (e) {
+  console.error(`chromium filters run failed: ${e.message}`);
+  process.exit(2);
+}
+check("filters DOM rendered (non-empty)", fdom.length > 1000, `len=${fdom.length}`);
+check("filters view: no «حصلت مشكلة» error card", !fdom.includes("حصلت مشكلة"));
+check("filters title «فلاتر المياه» present", fdom.includes("فلاتر المياه"));
+check("filters services present (تركيب فلتر جديد + صيانة فلتر)",
+  fdom.includes("تركيب فلتر جديد") && fdom.includes("صيانة فلتر"));
+check("Alaa Salama inside the filters tab", fdom.includes("علاء سلامة"));
+check("direct-order button «اطلب فني الفلاتر ده» present", fdom.includes("اطلب فني الفلاتر ده"));
+check("filters form present (انشر طلب الفلتر)", fdom.includes("اطلب فني فلاتر"));
+check("filters: price after inspection, no warranty promise",
+  fdom.includes("السعر بعد المعاينة") && !fdom.includes("ضمان 50 سنة على الفلاتر"));
+check("filters DOM: no «جاد» anywhere", !fdom.includes("جاد"));
 
 console.log(`\nRESULT: ${passed} passed, ${failed} failed`);
 if (fails.length) console.log("FAILED:", fails.join(" | "));

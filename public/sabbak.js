@@ -19,8 +19,9 @@ const EST = {
 };
 function estimateRange(job, baths, nature, pipes, insulation) {
   // كل أنواع الشغل: السعر بعد المعاينة فقط (لا نطاق تقديري) — قرار روني
-  // 2026-12-09: التشطيب «بعد المعاينة» زي التأسيس والصيانة والتسريب.
-  if (job === "tasiss" || job === "tashteeb" || job === "syana" || job === "tasreeb") return null;
+  // 2026-12-09: التشطيب «بعد المعاينة» زي التأسيس والصيانة والتسريب،
+  // والفلاتر 2026-12-09 15:24.
+  if (job === "tasiss" || job === "tashteeb" || job === "syana" || job === "tasreeb" || job === "filters") return null;
   const b = Number(baths);
   if (b === 1 && nature) {
     if (nature === "new") return EST.oneBath["new"];
@@ -340,6 +341,7 @@ async function show(view, arg) {
   try {
     if (view === "home") await vHome();
     else if (view === "plumbers") await vPlumbers();
+    else if (view === "filters") await vFilters();
     else if (view === "profile") await vProfile(arg);
     else if (view === "job") await vJob(arg);
     else if (view === "requests") await vRequests();
@@ -604,6 +606,96 @@ async function vPlumbers() {
   };
   $("#plSearch").oninput = (e) => render(e.target.value.trim());
   render("");
+}
+
+/* ---------------- «فلاتر» tab (Rony 2026-12-09 15:24) ----------------
+   Filters have their own tab — install + maintenance only, no other
+   service, no prices (price after inspection like everything else).
+   The techs listed are the roster plumbers whose specialty (phone_note)
+   mentions «فلاتر» — general, so a future filter tech joins the tab
+   automatically (today: علاء سلامة only). AC maintenance stays
+   profile-only (no AC tab, no AC job type). No warranty block and no
+   certificate for filter jobs — warranty is تأسيس only. */
+const FILTER_SERVICES = { install: "تركيب فلتر جديد", maintenance: "صيانة فلتر" };
+let FILTER_DIRECT = null; // {id, name} — request addressed to one filter tech
+let FILTER_SERVICE = "install";
+function paintFilterDirect() {
+  const box = $("#filterDirectBox");
+  if (!box) return;
+  box.innerHTML = FILTER_DIRECT
+    ? `<div class="notice ok">بتطلب: <b>${esc(FILTER_DIRECT.name)}</b> — الطلب ده موجّه للفني ده بس، وهو اللي هيبعت عرضه. <button class="btn ghost small" type="button" id="filterClearDirect">إلغاء التوجيه — طلب عام لفنيي الفلاتر</button></div>`
+    : "";
+  const cd = $("#filterClearDirect");
+  if (cd) cd.onclick = () => { FILTER_DIRECT = null; paintFilterDirect(); };
+}
+function filterOrder(id, name) {
+  FILTER_DIRECT = { id, name };
+  paintFilterDirect();
+  const el = document.getElementById("filterReqCard");
+  if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+async function vFilters() {
+  loading();
+  FILTER_DIRECT = null;
+  const plumbers = await getPlumbers();
+  const techs = plumbers.filter((p) => String(p.phone_note || "").includes("فلاتر"));
+  $("#app").innerHTML = `
+  <div class="card">
+    <h2>🚰 فلاتر المياه</h2>
+    <p class="muted" style="line-height:1.8">تركيب فلاتر جديدة وصيانة الفلاتر الموجودة — بأيدي فنيين متخصصين في المحلة الكبرى. السعر بعد المعاينة.</p>
+    ${techs.length ? `
+    <h3>فنيو الفلاتر (${techs.length})</h3>
+    ${techs.map((p) => `
+      ${plumberCard(p)}
+      ${p.phone_note ? `<div class="meta" style="margin:2px 0 10px">التخصص: ${esc(p.phone_note)}</div>` : ""}
+      <button class="btn aqua block" type="button" onclick="filterOrder(${p.id}, '${esc(p.name)}')">اطلب فني الفلاتر ده</button>
+    `).join("")}` : `<p class="muted center">لسه مفيش فني فلاتر متاح دلوقتي — جرّب تاني قريب.</p>`}
+  </div>
+  ${techs.length ? `
+  <div class="card" id="filterReqCard">
+    <h2>اطلب فني فلاتر</h2>
+    <div id="filterDirectBox"></div>
+    <div class="field"><label>الخدمة</label>
+      <div class="opt-grid" id="filterSvcBtns">
+        ${Object.entries(FILTER_SERVICES).map(([k, v]) => `<button type="button" class="opt${k === FILTER_SERVICE ? " on" : ""}" data-svc="${k}">${v}</button>`).join("")}
+      </div>
+    </div>
+    <div class="field"><label>اسمك</label><input id="fltName" placeholder="مثال: أحمد" value="${ACCT && ACCT.role === "customer" ? esc(ACCT.name) : ""}"></div>
+    <div class="field"><label>اوصف اللي محتاجه</label><textarea id="fltDesc" placeholder="مثال: تركيب فلتر 7 مراحل في المطبخ"></textarea></div>
+    <div class="field"><label>المنطقة</label><input id="fltArea" value="المحلة الكبرى"></div>
+    <div class="field"><label>الوقت المناسب</label>
+      <select id="fltTiming">
+        <option>في أقرب وقت</option><option>النهاردة</option><option>بكرة</option><option>الأسبوع ده</option>
+      </select>
+    </div>
+    <div class="notice">الطلب مجاني، والسعر يحدد بعد المعاينة. الفلاتر مفيش عليها ضمان 50 سنة — الضمان ده للتأسيس بس.</div>
+    <button class="btn block mt" id="fltSubmit">انشر طلب الفلتر مجاناً</button>
+  </div>` : ""}`;
+  if (!techs.length) return;
+  document.querySelectorAll("#filterSvcBtns .opt").forEach((b) => (b.onclick = () => {
+    FILTER_SERVICE = b.dataset.svc;
+    document.querySelectorAll("#filterSvcBtns .opt").forEach((x) => x.classList.toggle("on", x.dataset.svc === FILTER_SERVICE));
+  }));
+  paintFilterDirect();
+  $("#fltSubmit").onclick = async () => {
+    const name = $("#fltName").value.trim();
+    const desc = $("#fltDesc").value.trim();
+    if (!name) return toast("اكتب اسمك");
+    if (!desc) return toast("اوصف اللي محتاجه");
+    try {
+      const j = await api("POST", "/api/sabbak/requests", {
+        customer_name: name, job_type: "filters",
+        area: $("#fltArea").value.trim() || "المحلة الكبرى",
+        timing: $("#fltTiming").value,
+        description: `${FILTER_SERVICES[FILTER_SERVICE]} — ${desc}`,
+        direct_plumber_id: FILTER_DIRECT ? FILTER_DIRECT.id : null,
+      });
+      TOKENS.requests.push(j.token);
+      saveTokens();
+      toast(FILTER_DIRECT ? `اتنشر طلبك لـ ${FILTER_DIRECT.name} — هيبعت عرضه قريب` : "اتنشر طلبك — فنيو الفلاتر هيبعتوا عروضهم");
+      show("requests");
+    } catch (e) { toast(e.message); }
+  };
 }
 
 async function vProfile(id) {
@@ -1585,18 +1677,20 @@ async function delTask(id) {
   catch (e) { toast(e.message); }
 }
 
-/* ---------------- boot: deep links ?job=<booking id> / ?plumber=<id> ----------------
+/* ---------------- boot: deep links ?job=<booking id> / ?plumber=<id> / ?view=filters ----------------
    The QR on a job sticker opens /sabbak.html?job=<id> straight onto that
    job's page; the QR on a founder plate opens ?plumber=<id> onto the
-   plumber's profile. Both ids are validated against PUBLIC data only:
-   unknown ids and bench (admin-only) plumbers fall back silently to the
-   home view — the page never 404s and no bench data ever leaks. */
+   plumber's profile; ?view=filters opens the filters tab directly.
+   Both ids are validated against PUBLIC data only: unknown ids and bench
+   (admin-only) plumbers fall back silently to the home view — the page
+   never 404s and no bench data ever leaks. */
 (async function boot() {
-  let deepJob = null, deepId = null;
+  let deepJob = null, deepId = null, deepView = null;
   try {
     const q = new URLSearchParams(window.location.search);
     deepJob = Number(q.get("job"));
     deepId = Number(q.get("plumber"));
+    deepView = q.get("view");
   } catch {}
   if (deepJob && Number.isInteger(deepJob) && deepJob > 0) {
     try {
@@ -1610,6 +1704,7 @@ async function delTask(id) {
       if (list.some((p) => p.id === deepId)) return show("profile", deepId);
     } catch {}
   }
+  if (deepView === "filters") return show("filters");
   show("home");
 })();
 

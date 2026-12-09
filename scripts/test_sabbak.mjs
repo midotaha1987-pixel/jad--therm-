@@ -866,6 +866,86 @@ const limited = await req("POST", "/api/sabbak/admin/reset-password", null,
 check("reset after 5 failures in an hour → 429 generic",
   limited.status === 429 && limited.error === "البيانات غير صحيحة", `status=${limited.status}`);
 
+// ---- S. Filters tab (Rony 2026-12-09 15:24 «عاوز تبويب للفلاتر والصيانة وتركيبها لوحده» + «وتخلى جواه علاء سلامة») ----
+// Job type «filters»: تركيب فلاتر + صيانة فلاتر فقط (no AC tab/type).
+// Estimate null («السعر بعد المعاينة»); general filter requests route
+// only to filter techs (phone_note has «فلاتر» — today Alaa only);
+// completing a filter job issues NO certificate and NO warranty block.
+// NOTE: adminTok was invalidated by section R — admin calls use newAdminTok.
+const estF = await req("POST", "/api/sabbak/estimate", null, { job_type: "filters", bathrooms: 1 });
+check("estimate filters → null + «السعر بعد المعاينة»",
+  estF.status === 200 && estF.min === null && estF.max === null && estF.label === "السعر بعد المعاينة",
+  `got min=${estF.min} max=${estF.max} label=${estF.label}`);
+const rqF = await req("POST", "/api/sabbak/requests", null, {
+  customer_name: "عميل فلتر", job_type: "filters", description: "تركيب فلتر 7 مراحل في المطبخ",
+});
+check("general filter request created + estimate null",
+  rqF.status === 200 && rqF.ok && rqF.estimate_min === null && rqF.estimate_max === null,
+  `status=${rqF.status} est=${rqF.estimate_min}–${rqF.estimate_max}`);
+const ALAA_PHONE = seed.plumbers.find((p) => p.id === 52).phone;
+const claimAlaa = await req("POST", "/api/sabbak/auth/plumber-claim", null, { phone: ALAA_PHONE, password: "alaapass1" });
+check("claim Alaa with roster phone → 200, plumber_id 52",
+  claimAlaa.status === 200 && claimAlaa.ok && claimAlaa.account?.plumber_id === 52,
+  `got ${JSON.stringify(claimAlaa.account)}`);
+const alaaTok = claimAlaa.token || "";
+const alaaMe = await req("GET", "/api/sabbak/plumber/me", alaaTok);
+check("Alaa inbox HAS the general filter request (filter tech)",
+  alaaMe.status === 200 && alaaMe.open_requests?.some((r) => r.id === rqF.id),
+  `inbox=${JSON.stringify(alaaMe.open_requests?.map((r) => r.id))}`);
+const demoF = await req("GET", "/api/sabbak/plumber-demo", newAdminTok);
+check("Reda demo inbox HIDES the general filter request (not a filter tech)",
+  demoF.status === 200 && !demoF.open_requests?.some((r) => r.id === rqF.id),
+  `inbox=${JSON.stringify(demoF.open_requests?.map((r) => r.id))}`);
+const offRedaF = await req("POST", "/api/sabbak/offers", redaTok, { request_id: rqF.id, message: "أجي", price: 1000 });
+check("Reda offers on general filter request → 403",
+  offRedaF.status === 403, `status=${offRedaF.status}`);
+const offAlaa = await req("POST", "/api/sabbak/offers", alaaTok, { request_id: rqF.id, message: "أجي أركب الفلتر", price: 1500, duration_days: 1, material: "فلتر 7 مراحل" });
+check("Alaa offers on general filter request → 200",
+  offAlaa.status === 200 && offAlaa.ok && offAlaa.id, `status=${offAlaa.status}`);
+const chooseF = await req("POST", `/api/sabbak/requests/${rqF.id}/choose`, null, { offer_id: offAlaa.id, token: rqF.token });
+check("choose Alaa's filter offer → booking created",
+  chooseF.status === 200 && chooseF.ok && chooseF.booking_id, `status=${chooseF.status}`);
+const doneF = await req("POST", `/api/sabbak/bookings/${chooseF.booking_id}/status`, alaaTok, { status: "done", rating_confirmed: true });
+check("filter booking done → ok, NO certificate",
+  doneF.status === 200 && doneF.ok && !doneF.certificate, `got ${JSON.stringify(doneF.certificate)}`);
+const jobF = await req("GET", `/api/sabbak/jobs/${chooseF.booking_id}`);
+check("filter job page: type filters, warranty null (تأسيس only)",
+  jobF.status === 200 && jobF.job?.job_type === "filters" && jobF.job?.warranty === null,
+  `got type=${jobF.job?.job_type} warranty=${JSON.stringify(jobF.job?.warranty)}`);
+const drF = await req("POST", "/api/sabbak/requests", null, {
+  customer_name: "عميل فلتر مباشر", job_type: "filters", description: "صيانة فلتر", direct_plumber_id: 52,
+});
+check("direct filter request to Alaa → 200",
+  drF.status === 200 && drF.ok && drF.direct_plumber_id === 52, `status=${drF.status}`);
+const alaaMe2 = await req("GET", "/api/sabbak/plumber/me", alaaTok);
+check("Alaa inbox HAS the direct filter request",
+  alaaMe2.status === 200 && alaaMe2.open_requests?.some((r) => r.id === drF.id),
+  `inbox=${JSON.stringify(alaaMe2.open_requests?.map((r) => r.id))}`);
+const demoF2 = await req("GET", "/api/sabbak/plumber-demo", newAdminTok);
+check("Reda demo inbox HIDES the direct-to-Alaa filter request",
+  demoF2.status === 200 && !demoF2.open_requests?.some((r) => r.id === drF.id),
+  `inbox=${JSON.stringify(demoF2.open_requests?.map((r) => r.id))}`);
+const drBenchF = await req("POST", "/api/sabbak/requests", null, {
+  customer_name: "عميل فلتر", job_type: "filters", description: "صيانة فلتر", direct_plumber_id: 47,
+});
+check("direct filter request to bench plumber → 400", drBenchF.status === 400, `status=${drBenchF.status}`);
+const rosterF = await req("GET", "/api/sabbak/plumbers");
+check("roster still 21 after filters build", rosterF.count === 21 && rosterF.plumbers?.length === 21, `count=${rosterF.count}`);
+const featF = await req("GET", "/api/sabbak/featured");
+check("featured still exactly the 10 founders",
+  featF.status === 200 && featF.count === 10 && JSON.stringify((featF.featured || []).map((f) => f.id)) === JSON.stringify(FOUNDERS),
+  `got ${JSON.stringify((featF.featured || []).map((f) => f.id))}`);
+const htmlF = await fetch(BASE + "/sabbak.html");
+const htmlFText = await htmlF.text();
+check("sabbak.html: filters nav button (data-nav=filters, 🚰 فلاتر)",
+  htmlFText.includes('data-nav="filters"') && htmlFText.includes("فلاتر"));
+const jsF = await fetch(BASE + "/sabbak.js");
+const jsFText = await jsF.text();
+check("client: vFilters + filterOrder + ?view=filters boot + install/maintenance services + zero جاد",
+  jsFText.includes("vFilters") && jsFText.includes("filterOrder") && jsFText.includes('view === "filters"')
+    && jsFText.includes("تركيب فلتر جديد") && jsFText.includes("صيانة فلتر") && !jsFText.includes("جاد"),
+  `has vFilters=${jsFText.includes("vFilters")} filterOrder=${jsFText.includes("filterOrder")}`);
+
 console.log(`\nRESULT: ${passed} passed, ${failed} failed`);
 if (fails.length) console.log("FAILED:", fails.join(" | "));
 process.exit(failed ? 1 : 0);

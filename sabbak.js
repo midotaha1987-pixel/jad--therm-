@@ -33,6 +33,11 @@ const JOB_TYPES = {
   tashteeb: "تشطيب",
   syana: "صيانة",
   tasreeb: "تسريب / كشف تسريب",
+  // فلاتر (Rony 2026-12-09 15:24 «عاوز تبويب للفلاتر والصيانة وتركيبها
+  // لوحده»): تركيب فلاتر + صيانة فلاتر فقط — لا صيانة تكييفات هنا
+  // (التكييفات بتفضل على الملف بس). السعر بعد المعاينة زي كل الأنواع،
+  // ولا شهادة ضمان ولا بلوك ضمان لشغل الفلاتر (الضمان تأسيس بس).
+  filters: "فلاتر",
 };
 
 const OFFICE_ROLES = {
@@ -67,8 +72,10 @@ const ESTIMATE = {
 };
 function sabbakEstimate(jobType, bathrooms, nature, pipes, insulation) {
   // No numeric range for ANY job type (Rony 2026-12-09: تشطيب «بعد المعاينة»
-  // like تأسيس / صيانة / تسريب): price after inspection only.
-  if (jobType === "tasiss" || jobType === "tashteeb" || jobType === "syana" || jobType === "tasreeb") return null;
+  // like تأسيس / صيانة / تسريب — and فلاتر 2026-12-09 15:24): price after
+  // inspection only. Unknown types fall through to the retired table
+  // below, so every real type MUST be listed here.
+  if (jobType === "tasiss" || jobType === "tashteeb" || jobType === "syana" || jobType === "tasreeb" || jobType === "filters") return null;
   const b = Number(bathrooms);
   if (b === 1 && nature) {
     if (nature === "new") return ESTIMATE.oneBath["new"];
@@ -715,6 +722,14 @@ function initSabbak(app, db, deps) {
     // A direct request belongs to its plumber only — nobody else may offer on it.
     if (rq.direct_plumber_id && rq.direct_plumber_id !== actor.plumber_id)
       return res.status(403).json({ ok: false, error: "الطلب ده موجّه لسباك تاني" });
+    // A GENERAL filter request belongs to filter techs only — a plumber
+    // whose specialty doesn't mention «فلاتر» never sees it in his inbox
+    // and cannot offer on it even with the id. (Direct filter requests
+    // are already restricted to their plumber by the check above.)
+    if (rq.job_type === "filters" && !rq.direct_plumber_id) {
+      const me = db.prepare("SELECT phone_note FROM sabbak_plumbers WHERE id=?").get(actor.plumber_id);
+      if (!isFilterTech(me)) return res.status(403).json({ ok: false, error: "طلبات الفلاتر لفنيي الفلاتر بس" });
+    }
     if (actor.kind === "admin" && Number(b.plumber_id) !== DEMO_PLUMBER_ID)
       return res.status(403).json({ ok: false, error: "العرض التجريبي لرضا رمضان بس — السباكين الحقيقيين بيدخلوا بحسابهم" });
     if (actor.kind === "plumber") {
@@ -927,13 +942,23 @@ function initSabbak(app, db, deps) {
   });
 
   // Plumber demo state (Reda Ramadan only — id 2): admin-gated (Rony only).
+  // A «filter tech» is any roster plumber whose free-text specialty
+  // (phone_note) mentions «فلاتر» — general, never hardcoded to one id
+  // (today that is علاء سلامة only; a future filter tech joins
+  // automatically). General «فلاتر» requests route ONLY to them: they
+  // are hidden from every other plumber's inbox and no one else may
+  // offer on them. Direct filter requests belong to their plumber only
+  // (the existing direct rule below).
+  function isFilterTech(row) { return String(row?.phone_note || "").includes("فلاتر"); }
+
   // Full original portfolio titles here: this view is admin-only.
   // Inbox rule: a direct request shows ONLY to its plumber — Reda sees his
   // own direct requests plus all general (open) ones, never another
-  // plumber's direct request.
+  // plumber's direct request. General «فلاتر» requests are the one
+  // exception: only filter techs see them (Reda is not one).
   app.get("/api/sabbak/plumber-demo", sabbakAdmin, (req, res) => {
     const row = db.prepare("SELECT * FROM sabbak_plumbers WHERE id=?").get(DEMO_PLUMBER_ID);
-    const open = db.prepare("SELECT id,customer_name,job_type,area,timing,description,bathrooms,estimate_min,estimate_max,direct_plumber_id,created_at FROM sabbak_requests WHERE status='open' AND (direct_plumber_id IS NULL OR direct_plumber_id=?) ORDER BY id DESC").all(DEMO_PLUMBER_ID);
+    const open = db.prepare(`SELECT id,customer_name,job_type,area,timing,description,bathrooms,estimate_min,estimate_max,direct_plumber_id,created_at FROM sabbak_requests WHERE status='open' AND (direct_plumber_id=? OR (direct_plumber_id IS NULL${isFilterTech(row) ? "" : " AND job_type != 'filters'"})) ORDER BY id DESC`).all(DEMO_PLUMBER_ID);
     const bookings = db.prepare(`SELECT b.*, p.name AS plumber_name FROM sabbak_bookings b JOIN sabbak_plumbers p ON p.id=b.plumber_id WHERE b.plumber_id=? ORDER BY b.id DESC`).all(DEMO_PLUMBER_ID);
     const myOffers = db.prepare(`SELECT o.*, r.customer_name, r.job_type, r.area FROM sabbak_offers o
       JOIN sabbak_requests r ON r.id=o.request_id WHERE o.plumber_id=? ORDER BY o.id DESC`).all(DEMO_PLUMBER_ID);
@@ -1066,7 +1091,7 @@ function initSabbak(app, db, deps) {
     const row = db.prepare("SELECT * FROM sabbak_plumbers WHERE id=?").get(req.account.plumber_id);
     if (!row) return res.status(404).json({ ok: false, error: "الملف غير موجود" });
     const pid = row.id;
-    const open = db.prepare("SELECT id,customer_name,job_type,area,timing,description,bathrooms,estimate_min,estimate_max,direct_plumber_id,created_at FROM sabbak_requests WHERE status='open' AND (direct_plumber_id IS NULL OR direct_plumber_id=?) ORDER BY id DESC").all(pid);
+    const open = db.prepare(`SELECT id,customer_name,job_type,area,timing,description,bathrooms,estimate_min,estimate_max,direct_plumber_id,created_at FROM sabbak_requests WHERE status='open' AND (direct_plumber_id=? OR (direct_plumber_id IS NULL${isFilterTech(row) ? "" : " AND job_type != 'filters'"})) ORDER BY id DESC`).all(pid);
     const bookings = db.prepare(`SELECT b.*, p.name AS plumber_name FROM sabbak_bookings b JOIN sabbak_plumbers p ON p.id=b.plumber_id WHERE b.plumber_id=? ORDER BY b.id DESC`).all(pid);
     const myOffers = db.prepare(`SELECT o.*, r.customer_name, r.job_type, r.area FROM sabbak_offers o
       JOIN sabbak_requests r ON r.id=o.request_id WHERE o.plumber_id=? ORDER BY o.id DESC`).all(pid);
