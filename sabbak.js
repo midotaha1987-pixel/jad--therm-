@@ -22,7 +22,9 @@ const SEED_PATH = path.join(__dirname, "data", "sabbak-seed.json");
 const UPLOADS_DIR = path.join(__dirname, "data", "uploads", "sabbak");
 
 // SHA-256 of the hidden-entry admin password (password itself never in source).
-// Env override: SABBAK_ADMIN_PASSWORD (plaintext in env only, hashed at boot).
+// Precedence (see adminPasswordMatches inside initSabbak): DB setting set by
+// the phone-verified reset (scrypt) > env SABBAK_ADMIN_PASSWORD (plaintext
+// in env only, hashed at boot) > this constant.
 const ADMIN_PASSWORD_HASH = "106c7577156bc98d43eb927a0a9ff549b2967a9e54a0cc36a6ada680220d7241";
 const LEAK_AREA = "المحلة الكبرى – الشعبية";
 
@@ -87,10 +89,6 @@ function maskPhone(p) {
 }
 function newToken() { return crypto.randomBytes(16).toString("hex"); }
 function hashPw(pw) { return crypto.createHash("sha256").update(String(pw || "")).digest("hex"); }
-function adminPasswordHash() {
-  if (process.env.SABBAK_ADMIN_PASSWORD) return hashPw(process.env.SABBAK_ADMIN_PASSWORD);
-  return ADMIN_PASSWORD_HASH;
-}
 
 function initSabbak(app, db, deps) {
   const { auth, requireRole, buildReportData } = deps;
@@ -145,6 +143,18 @@ function initSabbak(app, db, deps) {
       status TEXT DEFAULT 'open', created_at TEXT DEFAULT (datetime('now')));
     CREATE TABLE IF NOT EXISTS sabbak_admin_sessions (
       token TEXT PRIMARY KEY, expires_at TEXT NOT NULL);
+    -- Admin password reset (Rony 2026-12-09 «عاوز زرار اعادة تعيين وعين
+    -- تورينى الباص ورد»): sabbak_settings holds the scrypt hash set by the
+    -- phone-verified reset; sabbak_admin_audit logs resets (masked phone
+    -- only, never a password); sabbak_admin_reset_attempts rate-limits
+    -- failed resets (5/hour per IP).
+    CREATE TABLE IF NOT EXISTS sabbak_settings (
+      key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT DEFAULT (datetime('now')));
+    CREATE TABLE IF NOT EXISTS sabbak_admin_audit (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT NOT NULL, phone_masked TEXT DEFAULT '',
+      created_at TEXT DEFAULT (datetime('now')));
+    CREATE TABLE IF NOT EXISTS sabbak_admin_reset_attempts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, ip TEXT DEFAULT '', created_at TEXT DEFAULT (datetime('now')));
     CREATE TABLE IF NOT EXISTS sabbak_certificates (
       id INTEGER PRIMARY KEY AUTOINCREMENT, certificate_no TEXT UNIQUE NOT NULL,
       booking_id INTEGER NOT NULL UNIQUE, plumber_id INTEGER NOT NULL,
@@ -1101,9 +1111,24 @@ function initSabbak(app, db, deps) {
   });
 
   // ---------------------------------------------------------- ADMIN routes
+  // Admin password check. Precedence: DB setting (scrypt hash set by the
+  // phone-verified reset) > env SABBAK_ADMIN_PASSWORD (SHA-256) > code
+  // constant (SHA-256). Once a reset has stored a DB hash, the env value
+  // and the old constant no longer unlock anything.
+  function adminPasswordMatches(pw) {
+    const row = db.prepare("SELECT value FROM sabbak_settings WHERE key='admin_password_hash'").get();
+    if (row && row.value) {
+      const parts = String(row.value).split(":");
+      if (parts.length !== 2) return false;
+      return hashAccountPw(pw, parts[0]) === parts[1];
+    }
+    if (process.env.SABBAK_ADMIN_PASSWORD) return hashPw(pw) === hashPw(process.env.SABBAK_ADMIN_PASSWORD);
+    return hashPw(pw) === ADMIN_PASSWORD_HASH;
+  }
+
   // Hidden-entry unlock: password verified server-side by hash only.
   app.post("/api/sabbak/admin/unlock", (req, res) => {
-    if (hashPw((req.body || {}).password) !== adminPasswordHash())
+    if (!adminPasswordMatches((req.body || {}).password))
       return res.status(401).json({ ok: false, error: "كلمة المرور غير صحيحة" });
     const token = newToken() + newToken();
     db.prepare("INSERT INTO sabbak_admin_sessions (token,expires_at) VALUES (?,datetime('now','+12 hours'))").run(token);
@@ -1114,6 +1139,47 @@ function initSabbak(app, db, deps) {
     const token = h.startsWith("Bearer ") ? h.slice(7) : null;
     if (token) db.prepare("DELETE FROM sabbak_admin_sessions WHERE token=?").run(token);
     res.json({ ok: true });
+  });
+
+  // Phone-verified admin password reset (Rony 2026-12-09: forgot the
+  // hidden-entry password — «عاوز زرار اعادة تعيين وعين تورينى الباص ورد»).
+  // The phone must match the Jad «admin» user's REGISTERED phone (last 9
+  // digits — the same source Jad's own user reset uses); the phone is
+  // never hardcoded anywhere. Every failure returns ONE generic error —
+  // it never says whether the phone or the password was wrong, and never
+  // reveals the registered phone. Max 5 failed attempts per hour per IP.
+  // On success the new password is stored as a scrypt hash in
+  // sabbak_settings (precedence: DB > env > constant, so the reset wins
+  // even if SABBAK_ADMIN_PASSWORD is set), ALL admin sessions are
+  // invalidated, and the reset is audit-logged (masked phone only).
+  // LIMIT (stated plainly): phone-only verification — anyone holding
+  // Rony's registered number could use this reset. Mitigations here are
+  // the rate limit, the session invalidation and the audit log; a
+  // Telegram-code second factor is a possible later step, not this build.
+  app.post("/api/sabbak/admin/reset-password", (req, res) => {
+    const ip = String((req.headers["x-forwarded-for"] || "").split(",")[0] || req.ip || "").trim() || "unknown";
+    const fails = db.prepare("SELECT COUNT(*) c FROM sabbak_admin_reset_attempts WHERE ip=? AND created_at > datetime('now','-1 hour')").get(ip).c;
+    if (fails >= 5) return res.status(429).json({ ok: false, error: "البيانات غير صحيحة" });
+    const fail = () => {
+      db.prepare("INSERT INTO sabbak_admin_reset_attempts (ip) VALUES (?)").run(ip);
+      return res.status(401).json({ ok: false, error: "البيانات غير صحيحة" });
+    };
+    const { phone, password, confirm } = req.body || {};
+    // Password-format problems are the user's own typed input — safe to
+    // name them; the phone is never mentioned in any error here.
+    if (!password || String(password).length < 6 || String(password) !== String(confirm || ""))
+      return res.status(400).json({ ok: false, error: "كلمة المرور الجديدة 6 أحرف على الأقل ولازم تتطابق في الخانتين" });
+    const key = phoneKey(phone);
+    if (!key) return fail();
+    const admin = db.prepare("SELECT phone FROM users WHERE username='admin' AND role='admin'").get();
+    const stored = admin ? phoneKey(admin.phone) : null;
+    if (!stored || stored !== key) return fail();
+    const salt = crypto.randomBytes(16).toString("hex");
+    const value = salt + ":" + hashAccountPw(password, salt);
+    db.prepare("INSERT OR REPLACE INTO sabbak_settings (key,value,updated_at) VALUES ('admin_password_hash',?,datetime('now'))").run(value);
+    db.prepare("DELETE FROM sabbak_admin_sessions").run();
+    db.prepare("INSERT INTO sabbak_admin_audit (action,phone_masked) VALUES ('admin_password_reset',?)").run(maskPhone(phone));
+    return res.json({ ok: true });
   });
 
   app.get("/api/sabbak/admin/overview", sabbakAdmin, (req, res) => {

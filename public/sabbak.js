@@ -101,7 +101,12 @@ $("#brandTitle").addEventListener("click", () => {
     setTimeout(() => $("#pwInput").focus(), 50);
   }
 });
-$("#pwCancel").onclick = () => { $("#pwModal").classList.add("hidden"); $("#pwInput").value = ""; $("#pwErr").classList.add("hidden"); };
+$("#pwCancel").onclick = () => {
+  $("#pwModal").classList.add("hidden");
+  $("#pwInput").value = ""; $("#pwErr").classList.add("hidden");
+  $("#rsPhone").value = ""; $("#rsPw").value = ""; $("#rsPw2").value = "";
+  $("#pwLoginBox").classList.remove("hidden"); $("#pwResetBox").classList.add("hidden");
+};
 $("#pwInput").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#pwGo").click(); });
 $("#pwGo").onclick = async () => {
   const pw = $("#pwInput").value;
@@ -115,6 +120,49 @@ $("#pwGo").onclick = async () => {
     else show("admin");
   } catch (e) {
     $("#pwErr").classList.remove("hidden");
+  }
+};
+/* Show/hide eye for password fields (Rony 2026-12-09 «عين تورينى الباص
+   ورد»). Never logs a password value. */
+function attachEye(btnId, inputId) {
+  const btn = document.getElementById(btnId), inp = document.getElementById(inputId);
+  if (!btn || !inp) return;
+  btn.onclick = () => {
+    const show = inp.type === "password";
+    inp.type = show ? "text" : "password";
+    btn.textContent = show ? "🙈" : "👁";
+    btn.setAttribute("aria-label", show ? "إخفاء كلمة المرور" : "إظهار كلمة المرور");
+  };
+}
+attachEye("pwEye", "pwInput");
+attachEye("rsEye", "rsPw");
+attachEye("rsEye2", "rsPw2");
+/* Phone-verified admin password reset: «نسيت الباسورد؟» → reset form. */
+function showResetBox(on) {
+  $("#pwLoginBox").classList.toggle("hidden", on);
+  $("#pwResetBox").classList.toggle("hidden", !on);
+  $("#rsErr").classList.add("hidden");
+  if (on) setTimeout(() => $("#rsPhone").focus(), 50);
+}
+$("#pwForgot").onclick = () => showResetBox(true);
+$("#rsBack").onclick = () => showResetBox(false);
+$("#rsPw2").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#rsGo").click(); });
+$("#rsGo").onclick = async () => {
+  const phone = $("#rsPhone").value.trim();
+  const pw = $("#rsPw").value, pw2 = $("#rsPw2").value;
+  const err = $("#rsErr");
+  if (!phone) { err.textContent = "اكتب رقم التليفون"; err.classList.remove("hidden"); return; }
+  if (!pw || pw.length < 6) { err.textContent = "كلمة المرور الجديدة 6 أحرف على الأقل"; err.classList.remove("hidden"); return; }
+  if (pw !== pw2) { err.textContent = "كلمتا المرور مش متطابقين"; err.classList.remove("hidden"); return; }
+  try {
+    await api("POST", "/api/sabbak/admin/reset-password", { phone, password: pw, confirm: pw2 });
+    $("#rsPhone").value = ""; $("#rsPw").value = ""; $("#rsPw2").value = "";
+    showResetBox(false);
+    toast("اتغيّرت كلمة المرور — ادخل بيها دلوقتي");
+    setTimeout(() => $("#pwInput").focus(), 50);
+  } catch (e) {
+    err.textContent = e.message || "البيانات غير صحيحة";
+    err.classList.remove("hidden");
   }
 };
 async function adminLogout() {

@@ -51,12 +51,38 @@
   <div class="box">
     <h2 style="margin:0 0 6px;color:#0a2540">دخول الإدارة</h2>
     <p class="muted small" style="margin:0 0 12px">هذه المنطقة للأدمن بس.</p>
-    <input id="pwInput" type="password" placeholder="كلمة المرور" autocomplete="current-password"
-      style="width:100%;border:1.5px solid #e2e9f2;border-radius:12px;padding:11px 12px">
-    <div id="pwErr" class="small hidden" style="color:#d23c3c;margin-top:8px">كلمة المرور غير صحيحة</div>
-    <div class="row mt" style="display:flex;gap:10px">
-      <button class="btn aqua" type="button" id="pwGo" style="flex:1">دخول</button>
-      <button class="btn ghost" type="button" id="pwCancel" style="flex:1">إلغاء</button>
+    <div id="pwLoginBox">
+      <div class="pw-wrap">
+        <input id="pwInput" type="password" placeholder="كلمة المرور" autocomplete="current-password"
+          style="width:100%;border:1.5px solid #e2e9f2;border-radius:12px;padding:11px 12px">
+        <button class="pw-eye" type="button" id="pwEye" aria-label="إظهار كلمة المرور">👁</button>
+      </div>
+      <div id="pwErr" class="small hidden" style="color:#d23c3c;margin-top:8px">كلمة المرور غير صحيحة</div>
+      <div class="row mt" style="display:flex;gap:10px">
+        <button class="btn aqua" type="button" id="pwGo" style="flex:1">دخول</button>
+        <button class="btn ghost" type="button" id="pwCancel" style="flex:1">إلغاء</button>
+      </div>
+      <button class="linklike" type="button" id="pwForgot">نسيت الباسورد؟ إعادة تعيين</button>
+    </div>
+    <div id="pwResetBox" class="hidden">
+      <p class="muted small" style="margin:0 0 12px">اكتب رقم تليفون الأدمن المسجل وكلمة مرور جديدة.</p>
+      <input id="rsPhone" type="tel" inputmode="tel" dir="ltr" placeholder="رقم التليفون" autocomplete="tel"
+        style="width:100%;border:1.5px solid #e2e9f2;border-radius:12px;padding:11px 12px;text-align:right">
+      <div class="pw-wrap" style="margin-top:10px">
+        <input id="rsPw" type="password" placeholder="كلمة المرور الجديدة (6 أحرف على الأقل)" autocomplete="new-password"
+          style="width:100%;border:1.5px solid #e2e9f2;border-radius:12px;padding:11px 12px">
+        <button class="pw-eye" type="button" id="rsEye" aria-label="إظهار كلمة المرور">👁</button>
+      </div>
+      <div class="pw-wrap" style="margin-top:10px">
+        <input id="rsPw2" type="password" placeholder="أكّد كلمة المرور الجديدة" autocomplete="new-password"
+          style="width:100%;border:1.5px solid #e2e9f2;border-radius:12px;padding:11px 12px">
+        <button class="pw-eye" type="button" id="rsEye2" aria-label="إظهار كلمة المرور">👁</button>
+      </div>
+      <div id="rsErr" class="small hidden" style="color:#d23c3c;margin-top:8px"></div>
+      <div class="row mt" style="display:flex;gap:10px">
+        <button class="btn aqua" type="button" id="rsGo" style="flex:1">تعيين كلمة المرور</button>
+        <button class="btn ghost" type="button" id="rsBack" style="flex:1">رجوع</button>
+      </div>
     </div>
   </div>
 </div>

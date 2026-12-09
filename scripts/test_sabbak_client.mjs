@@ -83,6 +83,11 @@ check("carousel renders 6 dots", dots === 6, `dot buttons=${dots}`);
 check("hero headline present", dom.includes("سباك معتمد، خامات معتمدة"));
 check("request card present (home content below carousel)", dom.includes("انشر طلب شغل"));
 check("bottom nav present («حسابي»)", dom.includes("حسابي"));
+check("admin login has show/hide eye (#pwEye)", dom.includes('id="pwEye"'));
+check("admin login has reset link (#pwForgot)", dom.includes('id="pwForgot"'));
+check("reset form fields + eyes present (#rsPhone/#rsPw/#rsPw2/#rsEye/#rsEye2)",
+  dom.includes('id="rsPhone"') && dom.includes('id="rsPw"') && dom.includes('id="rsPw2"')
+    && dom.includes('id="rsEye"') && dom.includes('id="rsEye2"'));
 
 console.log(`\nRESULT: ${passed} passed, ${failed} failed`);
 if (fails.length) console.log("FAILED:", fails.join(" | "));

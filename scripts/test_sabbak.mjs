@@ -12,6 +12,7 @@
 // boot + re-check of /api/sabbak/plumbers + /api/sabbak/featured proves
 // the migration is idempotent (its WHERE clauses match 0 rows twice).
 import fs from "node:fs";
+import crypto from "node:crypto";
 // Checks the NEW honest behavior (2026-12-09): تأسيس estimates null, offers
 // require a price, demo endpoints admin-gated, SBK certificates on تأسيس-done
 // only, rating needs the plumber confirm flag, public portfolio titles carry
@@ -817,6 +818,53 @@ check("admin overview counts: 52 plumbers, 21 visible, 31 hidden, 10 core, 12 ap
   `got ${JSON.stringify(ov.counts)}`);
 check("sabbak.js: admin plumber rows show phone_note (specialty)",
   jsText2.includes("p.phone_note"));
+
+// ---- R. Admin password reset + eye toggle (Rony 2026-12-09 14:37
+// «عاوز زرار اعادة تعيين وعين تورينى الباص ورد») ----
+// The registered phone is the Jad «admin» user's phone, seeded by the
+// server (server.js seed). The new password is random per run — no test
+// password literal lives in this file.
+const ADMIN_PHONE = "01559558978";
+const NEW_PW = "Rst-" + crypto.randomBytes(6).toString("hex");
+const wrongReset = await req("POST", "/api/sabbak/admin/reset-password", null,
+  { phone: "01000000000", password: NEW_PW, confirm: NEW_PW });
+check("reset wrong phone → 401 generic «البيانات غير صحيحة», no phone leak",
+  wrongReset.status === 401 && wrongReset.error === "البيانات غير صحيحة"
+    && !fullPhoneRe.test(wrongReset.raw),
+  `status=${wrongReset.status} err=${wrongReset.error}`);
+const mismatchReset = await req("POST", "/api/sabbak/admin/reset-password", null,
+  { phone: ADMIN_PHONE, password: NEW_PW, confirm: NEW_PW + "x" });
+check("reset mismatched passwords → 400", mismatchReset.status === 400, `status=${mismatchReset.status}`);
+const shortReset = await req("POST", "/api/sabbak/admin/reset-password", null,
+  { phone: ADMIN_PHONE, password: "abc", confirm: "abc" });
+check("reset short password → 400", shortReset.status === 400, `status=${shortReset.status}`);
+const okReset = await req("POST", "/api/sabbak/admin/reset-password", null,
+  { phone: "+20" + ADMIN_PHONE.slice(1), password: NEW_PW, confirm: NEW_PW });
+check("reset correct phone (+20 prefix) + matching passwords → 200",
+  okReset.status === 200 && okReset.ok === true, `status=${okReset.status} ${String(okReset.raw || "").slice(0, 120)}`);
+const oldPwUnlock = await req("POST", "/api/sabbak/admin/unlock", null, { password: ADMIN_PW });
+check("after reset: OLD (env) password no longer unlocks — DB > env",
+  oldPwUnlock.status === 401, `status=${oldPwUnlock.status}`);
+const newPwUnlock = await req("POST", "/api/sabbak/admin/unlock", null, { password: NEW_PW });
+check("after reset: NEW password unlocks → token",
+  newPwUnlock.status === 200 && newPwUnlock.ok && !!newPwUnlock.token, `status=${newPwUnlock.status}`);
+const newAdminTok = newPwUnlock.token || "";
+const oldTokOv = await req("GET", "/api/sabbak/admin/overview", adminTok);
+check("after reset: pre-reset admin session invalidated → 401",
+  oldTokOv.status === 401, `status=${oldTokOv.status}`);
+const newTokOv = await req("GET", "/api/sabbak/admin/overview", newAdminTok);
+check("after reset: new admin token works (overview 200)",
+  newTokOv.status === 200 && newTokOv.ok === true, `status=${newTokOv.status}`);
+// Rate limit: 1 failure already logged above; 4 more wrong phones hit the
+// 5/hour cap, so the next attempt — even with the right data — gets 429.
+for (let i = 0; i < 4; i++) {
+  await req("POST", "/api/sabbak/admin/reset-password", null,
+    { phone: "01000000000", password: NEW_PW, confirm: NEW_PW });
+}
+const limited = await req("POST", "/api/sabbak/admin/reset-password", null,
+  { phone: ADMIN_PHONE, password: NEW_PW, confirm: NEW_PW });
+check("reset after 5 failures in an hour → 429 generic",
+  limited.status === 429 && limited.error === "البيانات غير صحيحة", `status=${limited.status}`);
 
 console.log(`\nRESULT: ${passed} passed, ${failed} failed`);
 if (fails.length) console.log("FAILED:", fails.join(" | "));
