@@ -45,11 +45,23 @@ function goRequest() {
 let QB = { job: null, baths: null, nature: null, pipes: null, insulation: null };
 let TOKENS = JSON.parse(localStorage.getItem("sbk_tokens") || '{"requests":[],"bookings":[],"support":[]}');
 function saveTokens() { localStorage.setItem("sbk_tokens", JSON.stringify(TOKENS)); }
+/* Account session (Rony 2026-12-09 10:23 «وابنى الحسابات»): phone-keyed
+   customer/plumber login, persisted in localStorage (unlike the admin
+   token, which lives in sessionStorage and is Rony-only). */
+let ACCT = JSON.parse(localStorage.getItem("sbk_account") || "null");
+function accountToken() { return (ACCT && ACCT.token) || ""; }
+function saveAccount() {
+  if (ACCT) localStorage.setItem("sbk_account", JSON.stringify(ACCT));
+  else localStorage.removeItem("sbk_account");
+}
 function adminToken() { return sessionStorage.getItem("sbk_admin") || ""; }
 
-async function api(method, path, body, isAdmin) {
+async function api(method, path, body, auth) {
   const headers = { "Content-Type": "application/json" };
-  const t = isAdmin ? adminToken() : "";
+  // auth === true → admin token (Rony). Otherwise the account token rides
+  // along when logged in, so creates link to the account automatically;
+  // public routes simply ignore it.
+  const t = auth === true ? adminToken() : accountToken();
   if (t) headers.Authorization = "Bearer " + t;
   const r = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
@@ -265,10 +277,16 @@ document.addEventListener("visibilitychange", () => {
   else if (document.getElementById("featBox")) { featRestart(); featStartGroupTimer(); }
 });
 
+/* ---------------- admin notification poll (60s, admin view only) -------- */
+let ADMIN_POLL = null;
+function stopAdminPoll() { if (ADMIN_POLL) { clearInterval(ADMIN_POLL); ADMIN_POLL = null; } }
+
 /* ---------------- views ---------------- */
 async function show(view, arg) {
   VIEW = view;
   stopFeatTimers(); // the home carousel rotates only while home is on screen
+  stopAdminPoll(); // the notification bell polls only while the admin view is open
+  document.querySelectorAll(".watermark").forEach((w) => w.remove()); // plumber name watermark lives only on plumber views
   setNav(view);
   window.scrollTo(0, 0);
   try {
@@ -280,6 +298,8 @@ async function show(view, arg) {
     else if (view === "bookings") await vBookings();
     else if (view === "support") await vSupport();
     else if (view === "leak") vLeak();
+    else if (view === "account") await vAccount();
+    else if (view === "plumberme") await vPlumberMe();
     else if (view === "plumber") await vPlumberDemo();
     else if (view === "admin") await vAdmin();
   } catch (e) {
@@ -377,7 +397,7 @@ async function vHome() {
       </div>
       <div class="estimate" id="estBox"></div>
     </div>
-    <div class="field"><label>اسمك</label><input id="rqName" placeholder="مثال: أحمد"></div>
+    <div class="field"><label>اسمك</label><input id="rqName" placeholder="مثال: أحمد" value="${ACCT && ACCT.role === "customer" ? esc(ACCT.name) : ""}"></div>
     <div class="field"><label>اوصف اللي محتاجه</label><textarea id="rqDesc" placeholder="مثال: تأسيس سباكة شقة جديدة — حمامين ومطبخ"></textarea></div>
     <div class="field"><label>المنطقة</label><input id="rqArea" value="المحلة الكبرى"></div>
     <div class="field"><label>الوقت المناسب</label>
@@ -661,6 +681,13 @@ async function vRequests() {
   for (const t of TOKENS.requests) {
     try { const j = await api("GET", "/api/sabbak/requests?token=" + encodeURIComponent(t)); mine.push(...j.requests); } catch {}
   }
+  // Logged-in customer: his account requests too (deduped by id — a
+  // request made while logged in carries both a token and an account).
+  if (ACCT && ACCT.role === "customer") {
+    try { const j = await api("GET", "/api/sabbak/me/requests", null, "account"); mine.push(...j.requests); } catch {}
+  }
+  const seen = new Set();
+  mine = mine.filter((r) => (seen.has(r.id) ? false : (seen.add(r.id), true)));
   mine.sort((a, b) => b.id - a.id);
   $("#app").innerHTML = `
   <div class="card">
@@ -711,6 +738,11 @@ async function vBookings() {
   for (const t of TOKENS.bookings) {
     try { const j = await api("GET", "/api/sabbak/bookings?token=" + encodeURIComponent(t)); mine.push(...j.bookings.map((b) => ({ ...b, _token: t }))); } catch {}
   }
+  if (ACCT && ACCT.role === "customer") {
+    try { const j = await api("GET", "/api/sabbak/me/bookings", null, "account"); mine.push(...j.bookings.map((b) => ({ ...b, _token: "" }))); } catch {}
+  }
+  const seen = new Set();
+  mine = mine.filter((b) => (seen.has(b.id) ? false : (seen.add(b.id), true)));
   mine.sort((a, b) => b.id - a.id);
   $("#app").innerHTML = `
   <div class="card">
@@ -820,6 +852,266 @@ async function vSupport() {
       show("support");
     } catch (e) { toast(e.message); }
   };
+}
+
+/* ---------------- my account (customer + plumber login/register/claim) -----
+   Identity key = phone. A customer account owns «طلباتي»; a plumber
+   account is a CLAIM on a roster profile (phone must match the roster
+   phone). Register/login accept the anonymous tokens so old requests /
+   bookings made before signing up link to the account. */
+async function vAccount() {
+  loading();
+  if (ACCT) {
+    let unread = 0;
+    try { const j = await api("GET", "/api/sabbak/auth/me", null, "account"); unread = j.unread_notifications || 0; }
+    catch { ACCT = null; saveAccount(); return show("account"); }
+    const isPlumber = ACCT.role === "plumber";
+    $("#app").innerHTML = `
+    <div class="card">
+      <h2>حسابي</h2>
+      <div class="who" style="font-size:18px">أهلاً ${esc(ACCT.name)} 👋</div>
+      <div class="small muted">${isPlumber ? "حساب سباك" : "حساب عميل"} — تليفونك: <span style="direction:ltr">${esc(ACCT.phone_masked || "")}</span></div>
+      <div class="mt" style="display:flex;gap:8px;flex-wrap:wrap">
+        ${isPlumber
+          ? `<button class="btn aqua" onclick="show('plumberme')">شغلي ${unread ? `(${unread} جديد)` : ""}</button>`
+          : `<button class="btn aqua" onclick="show('requests')">طلباتي والعروض</button>
+             <button class="btn ghost" onclick="show('bookings')">حجوزاتي</button>`}
+        <button class="btn ghost" onclick="accountLogout()">تسجيل خروج</button>
+      </div>
+    </div>`;
+    return;
+  }
+  $("#app").innerHTML = `
+  <div class="card">
+    <h2>دخول / حساب جديد</h2>
+    <p class="muted small" style="line-height:1.8;margin:0">حسابك بتليفونك — الطلبات والحجوزات بتتربط بيه، ولو نشرت طلب قبل ما تسجل، بيتربط بحسابك أول ما تدخل بنفس التليفون.</p>
+    <div class="field"><label>تليفونك</label><input id="lgPhone" placeholder="01xxxxxxxxx" inputmode="tel"></div>
+    <div class="field"><label>كلمة المرور</label><input id="lgPw" type="password" placeholder="6 حروف على الأقل" autocomplete="current-password"></div>
+    <div class="field"><label>داخل كـ</label>
+      <select id="lgRole"><option value="customer">عميل</option><option value="plumber">سباك</option></select>
+    </div>
+    <button class="btn aqua block mt" id="lgGo">دخول</button>
+  </div>
+  <div class="card">
+    <h2>عميل جديد؟ اعمل حساب</h2>
+    <div class="field"><label>اسمك</label><input id="rgName" placeholder="اسمك بالكامل"></div>
+    <div class="field"><label>تليفونك</label><input id="rgPhone" placeholder="01xxxxxxxxx" inputmode="tel"></div>
+    <div class="field"><label>كلمة مرور</label><input id="rgPw" type="password" placeholder="6 حروف على الأقل" autocomplete="new-password"></div>
+    <button class="btn block mt" id="rgGo">اعمل حساب عميل</button>
+  </div>
+  <div class="card">
+    <h2>انت سباك في القايمة؟ فعّل ملفك</h2>
+    <p class="muted small" style="line-height:1.8;margin:0">دخول السباك بتليفونه المسجل في القايمة — لو تليفونك مش في القايمة، ابعت طلب انضمام من الرئيسية الأول.</p>
+    <div class="field"><label>تليفونك المسجل في القايمة</label><input id="clPhone" placeholder="01xxxxxxxxx" inputmode="tel"></div>
+    <div class="field"><label>اختار كلمة مرور لملفك</label><input id="clPw" type="password" placeholder="6 حروف على الأقل" autocomplete="new-password"></div>
+    <button class="btn block mt" id="clGo">فعّل ملفي</button>
+  </div>`;
+  $("#lgGo").onclick = async () => {
+    const phone = $("#lgPhone").value.trim(), pw = $("#lgPw").value, role = $("#lgRole").value;
+    if (!phone || !pw) return toast("اكتب تليفونك وكلمة المرور");
+    try {
+      const j = await api("POST", "/api/sabbak/auth/login", { phone, password: pw, role, tokens: TOKENS });
+      ACCT = { token: j.token, ...j.account };
+      saveAccount();
+      toast(j.linked ? `أهلاً ${j.account.name} — اتربط ${j.linked} طلب/حجز قديم بحسابك` : `أهلاً ${j.account.name}`);
+      if (j.account.role === "plumber") show("plumberme"); else show("account");
+    } catch (e) { toast(e.message); }
+  };
+  $("#rgGo").onclick = async () => {
+    const name = $("#rgName").value.trim(), phone = $("#rgPhone").value.trim(), pw = $("#rgPw").value;
+    if (!name || !phone || !pw) return toast("اكتب اسمك وتليفونك وكلمة المرور");
+    try {
+      const j = await api("POST", "/api/sabbak/auth/register", { name, phone, password: pw, tokens: TOKENS });
+      ACCT = { token: j.token, ...j.account };
+      saveAccount();
+      toast(j.linked ? `اتعمل حسابك — اتربط ${j.linked} طلب/حجز قديم بحسابك` : "اتعمل حسابك — أهلاً بيك");
+      show("account");
+    } catch (e) { toast(e.message); }
+  };
+  $("#clGo").onclick = async () => {
+    const phone = $("#clPhone").value.trim(), pw = $("#clPw").value;
+    if (!phone || !pw) return toast("اكتب تليفونك وكلمة المرور");
+    try {
+      const j = await api("POST", "/api/sabbak/auth/plumber-claim", { phone, password: pw });
+      ACCT = { token: j.token, ...j.account };
+      saveAccount();
+      toast(`اتفعل ملفك — أهلاً ${j.account.name}`);
+      show("plumberme");
+    } catch (e) { toast(e.message); }
+  };
+}
+async function accountLogout() {
+  try { await api("POST", "/api/sabbak/auth/logout", {}, "account"); } catch {}
+  ACCT = null; saveAccount();
+  toast("خرجت من حسابك");
+  show("home");
+}
+
+/* ---------------- real plumber workspace («شغلي») ----------------
+   Same shape as the admin demo, but fed by the plumber's own account:
+   his inbox (general + direct-to-him only), his offers, his bookings,
+   his points, his unread notifications. He sees ONLY his own data —
+   no roster, no other plumber, no office. */
+async function vPlumberMe() {
+  if (!ACCT || ACCT.role !== "plumber") { toast("سجّل دخول كسباك الأول"); return show("account"); }
+  loading();
+  let j, ntf;
+  try {
+    [j, ntf] = await Promise.all([
+      api("GET", "/api/sabbak/plumber/me", null, "account"),
+      api("GET", "/api/sabbak/plumber/notifications", null, "account"),
+    ]);
+  } catch (e) {
+    ACCT = null; saveAccount();
+    toast("الجلسة خلصت — سجّل دخول تاني");
+    return show("account");
+  }
+  const p = j.plumber;
+  const wm = document.createElement("div");
+  wm.className = "watermark";
+  wm.innerHTML = `<span>${esc(p.name)}</span>`;
+  document.body.appendChild(wm);
+  const unread = ntf.notifications.filter((n) => !n.is_read);
+  $("#app").innerHTML = `
+  <div class="card">
+    <button class="btn ghost small" onclick="show('home')">← رجوع</button>
+    <h2 class="mt">أهلاً ${esc(p.name)} 👋</h2>
+    <div class="stat-grid">
+      <div class="stat"><b>${p.photos_count}</b><span>صور شغل</span></div>
+      <div class="stat"><b>${j.jad_points ?? "—"}</b><span>نقطي</span></div>
+      <div class="stat"><b>${j.open_requests.length}</b><span>طلبات مفتوحة</span></div>
+    </div>
+    ${p.badge === "approved" ? `<div class="notice ok mt">انت سباك معتمد ✓ — ملفك ظاهر للعملاء بصور شغلك.</div>` : ""}
+  </div>
+  ${unread.length ? `<div class="card">
+    <h2>إشعاراتك (${unread.length} جديدة)</h2>
+    ${unread.slice(0, 5).map((n) => `
+      <div class="ntf unread" onclick="readMyNtf(${n.id})">
+        <div class="t">${esc(n.title)}</div>
+        <div class="b">${esc(n.body)}</div>
+      </div>`).join("")}
+    <button class="btn ghost small mt" onclick="readAllMyNtf()">قرأت الكل</button>
+  </div>` : ""}
+  <div class="card">
+    <h2>شغل جايلك — طلبات مفتوحة</h2>
+    ${j.open_requests.length ? j.open_requests.map((rq) => `
+      <div class="offer">
+        <div class="who">${esc(rq.job_type_label)} — ${esc(rq.area)}</div>
+        ${rq.direct_plumber_id ? `<div class="small"><span class="badge ok">طلب مباشر ليك</span></div>` : ""}
+        <div class="small muted">${esc(rq.description || "")}</div>
+        <div class="small muted">${rq.estimate_min == null ? "السعر بعد المعاينة" : `النطاق التقديري: ${fmt(rq.estimate_min)} – ${fmt(rq.estimate_max)} جنيه — السعر النهائي بعد المعاينة`}</div>
+        <div class="field"><textarea id="mof-${rq.id}" placeholder="ابعت عرضك — رسالة للعميل"></textarea></div>
+        <div class="field"><label>السعر (جنيه) — مطلوب</label><input id="mofp-${rq.id}" type="number" min="1" inputmode="numeric" placeholder="مثال: 5000"></div>
+        <div class="field"><label>مدة الشغل (أيام) — اختياري</label><input id="mofd-${rq.id}" type="number" min="1" inputmode="numeric" placeholder="مثال: 3"></div>
+        <div class="field"><label>نوع الخامة — اختياري</label><input id="mofm-${rq.id}" placeholder="مثال: مواسير بولي معزولة"></div>
+        <button class="btn aqua small mt" onclick="sendOfferMe(${rq.id})">ابعت العرض</button>
+      </div>
+    `).join("") : `<p class="muted">مفيش طلبات مفتوحة دلوقتي — أول ما عميل ينشر طلب هيظهر هنا.</p>`}
+  </div>
+  <div class="card">
+    <h2>أسئلة العملاء على عروضي</h2>
+    ${j.my_offers.length ? j.my_offers.map((o) => `
+      <div class="offer">
+        <div class="who">${esc(o.customer_name)} — ${esc(o.job_type_label)} — ${esc(o.area)}</div>
+        <div class="small muted">عرضك: ${esc(o.message)}${o.price != null ? ` — <b>السعر: ${fmt(o.price)} جنيه</b>${o.duration_days != null ? ` — ${o.duration_days} يوم` : ""}${o.material ? ` — ${esc(o.material)}` : ""}` : ""}</div>
+        ${o.questions.length ? o.questions.map((q) => `
+          <div class="qa">
+            <div><b>س:</b> ${esc(q.question)}</div>
+            ${q.answer ? `<div><b>ج:</b> ${esc(q.answer)}</div>` : `
+              <div class="mt" style="display:flex;gap:8px;flex-wrap:wrap">
+                <input id="maq-${q.id}" placeholder="اكتب ردك..." style="flex:1;border:1px solid #e2e9f2;border-radius:10px;padding:8px">
+                <button class="btn aqua small" onclick="answerQMe(${o.id}, ${q.id})">رد</button>
+              </div>`}
+          </div>
+        `).join("") : `<p class="muted small">لسه مفيش أسئلة على العرض ده.</p>`}
+      </div>
+    `).join("") : `<p class="muted">لسه مبعتش عروض — أول ما تبعت عرض لعميل، أسئلته هتظهر هنا.</p>`}
+  </div>
+  <div class="card">
+    <h2>حجوزاتي</h2>
+    ${j.bookings.length ? j.bookings.map((b) => `
+      <div class="offer">
+        <div class="who">${esc(b.customer_name)} — ${esc(b.job_type_label)}</div>
+        <div class="small muted">${esc(b.area)} — ${esc(b.day || "")} ${esc(b.time_slot || "")} — ${esc(b.notes || "")}</div>
+        <div class="small muted">الحالة: ${b.status === "new" ? "جديد" : b.status === "accepted" ? "اتقبل" : "خلص"}</div>
+        ${b.certificate ? `<div class="cert-card"><b>📜 شهادة ضمان «سباكك» — ${esc(b.certificate.certificate_no)}</b><div class="small">${esc(b.certificate.coverage)}</div></div>` : ""}
+        ${b.status !== "done" ? `<div class="mt" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          ${b.status === "new" ? `<button class="btn aqua small" onclick="setBkMe(${b.id}, 'accepted')">قبول</button>` : ""}
+          <label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="mcf-${b.id}"> أكّدت على الزبون إن التقييم مهم لملفي</label>
+          <button class="btn small" onclick="setBkMe(${b.id}, 'done')">تم الشغل</button>
+        </div>` : ""}
+      </div>
+    `).join("") : `<p class="muted">لسه مفيش حجوزات.</p>`}
+  </div>
+  <div class="card">
+    <h2>صوري — شغلي</h2>
+    ${(p.portfolio || []).map((g) => `<div class="opt-label">${esc(g.job)}</div><div class="portfolio-grid">${g.photos.map((u) => `<img src="${esc(u)}" loading="lazy" onclick="openLb('${esc(u)}')">`).join("")}</div>`).join("")}
+    <div class="field"><label>عنوان الشغلانة</label><input id="mwpJob" placeholder="مثال: تأسيس شقة في الشعبية"></div>
+    <div class="field"><label>الصورة دي قبل الشغل ولا بعده؟</label>
+      <select id="mwpPhase"><option value="after">بعد الشغل</option><option value="before">قبل الشغل</option></select>
+    </div>
+    <div class="field"><label>اربطها بحجز (عشان تظهر في صفحة الشغلانة بتاعته)</label>
+      <select id="mwpBk"><option value="">من غير حجز — صور الملف بس</option>${j.bookings.map((b) => `<option value="${b.id}">حجز #${b.id} — ${esc(b.job_type_label)} — ${esc(b.customer_name)}</option>`).join("")}</select>
+    </div>
+    <div class="field"><label>صورة من شغلك</label><input id="mwpFile" type="file" accept="image/jpeg,image/png"></div>
+    <button class="btn block mt" id="mwpSubmit">ابعت الصورة للموافقة</button>
+    <p class="small muted">الصورة بتستنى موافقة الإدارة قبل ما تظهر في ملفك.</p>
+  </div>`;
+  $("#mwpSubmit").onclick = async () => {
+    const f = $("#mwpFile").files[0];
+    const job = $("#mwpJob").value.trim() || "شغل جديد";
+    if (!f) return toast("اختار صورة الأول");
+    const data = await new Promise((res, rej) => {
+      const r = new FileReader();
+      r.onload = () => res(r.result);
+      r.onerror = rej;
+      r.readAsDataURL(f);
+    });
+    try {
+      await api("POST", "/api/sabbak/work-photos", { job_title: job, photo_data: data, phase: $("#mwpPhase").value, booking_id: $("#mwpBk").value || null }, "account");
+      toast("اتبعتت الصورة — مستنية موافقة الإدارة");
+      show("plumberme");
+    } catch (e) { toast(e.message); }
+  };
+}
+async function readMyNtf(id) {
+  try { await api("POST", `/api/sabbak/plumber/notifications/${id}/read`, {}, "account"); show("plumberme"); } catch (e) { toast(e.message); }
+}
+async function readAllMyNtf() {
+  try { await api("POST", "/api/sabbak/plumber/notifications/read-all", {}, "account"); show("plumberme"); } catch (e) { toast(e.message); }
+}
+async function answerQMe(offerId, questionId) {
+  const a = $("#maq-" + questionId).value.trim();
+  if (!a) return toast("اكتب الرد");
+  try {
+    await api("POST", `/api/sabbak/offers/${offerId}/answer`, { question_id: questionId, answer: a }, "account");
+    toast("اتبعت ردك للعميل");
+    show("plumberme");
+  } catch (e) { toast(e.message); }
+}
+async function sendOfferMe(reqId) {
+  const msg = $("#mof-" + reqId).value.trim();
+  const price = Number($("#mofp-" + reqId).value);
+  const durRaw = $("#mofd-" + reqId).value.trim();
+  const material = $("#mofm-" + reqId).value.trim();
+  if (!msg) return toast("اكتب رسالة العرض");
+  if (!Number.isFinite(price) || price <= 0) return toast("اكتب سعر العرض — لازم يكون أكبر من صفر");
+  try {
+    await api("POST", "/api/sabbak/offers", { request_id: reqId, message: msg, price,
+      duration_days: durRaw === "" ? null : Number(durRaw), material: material || null }, "account");
+    toast("اتبعت عرضك للعميل");
+    show("plumberme");
+  } catch (e) { toast(e.message); }
+}
+async function setBkMe(id, st) {
+  const body = { status: st };
+  if (st === "done") {
+    const cf = $("#mcf-" + id);
+    if (!cf || !cf.checked) return toast("أكّد الأول إنك قلت للزبون إن التقييم مهم لملفك");
+    body.rating_confirmed = true;
+  }
+  try { await api("POST", `/api/sabbak/bookings/${id}/status`, body, "account"); toast(st === "done" ? "اتسجل إن الشغل خلص" : "اتقبل الحجز"); show("plumberme"); }
+  catch (e) { toast(e.message); }
 }
 
 async function vPlumberDemo() {
@@ -972,9 +1264,9 @@ async function setBk(id, st) {
 async function vAdmin() {
   if (!adminToken()) { show("home"); return; }
   loading();
-  let ov, apps, photos, sup, tasks, plumbersFull, certs;
+  let ov, apps, photos, sup, tasks, plumbersFull, certs, ntf, admReq, accts;
   try {
-    [ov, apps, photos, sup, tasks, plumbersFull, certs] = await Promise.all([
+    [ov, apps, photos, sup, tasks, plumbersFull, certs, ntf, admReq, accts] = await Promise.all([
       api("GET", "/api/sabbak/admin/overview", null, true),
       api("GET", "/api/sabbak/admin/applications", null, true),
       api("GET", "/api/sabbak/admin/work-photos", null, true),
@@ -982,6 +1274,9 @@ async function vAdmin() {
       api("GET", "/api/sabbak/admin/office-tasks", null, true),
       api("GET", "/api/sabbak/admin/plumbers", null, true),
       api("GET", "/api/sabbak/admin/certificates", null, true),
+      api("GET", "/api/sabbak/admin/notifications", null, true),
+      api("GET", "/api/sabbak/admin/requests", null, true),
+      api("GET", "/api/sabbak/admin/accounts", null, true),
     ]);
   } catch (e) {
     sessionStorage.removeItem("sbk_admin");
@@ -990,7 +1285,19 @@ async function vAdmin() {
   }
   const c = ov.counts;
   $("#app").innerHTML = `
-  <div class="admin-bar"><b>${esc(ov.office_title || "الإدارة")}</b><button class="btn small danger" onclick="adminLogout()">خروج من الإدارة</button></div>
+  <div class="admin-bar"><b>${esc(ov.office_title || "الإدارة")}</b><span style="display:flex;gap:8px;align-items:center"><button class="bell" id="bellBtn" type="button" onclick="scrollToNtf()">🔔<span class="bell-count" id="bellCount" style="${ntf.unread ? "" : "display:none"}">${ntf.unread}</span></button><button class="btn small danger" onclick="adminLogout()">خروج من الإدارة</button></span></div>
+  <div class="card" id="admNtf">
+    <h2>🔔 الإشعارات ${ntf.unread ? `(${ntf.unread} جديدة)` : ""}</h2>
+    <p class="muted small" style="margin:0 0 8px;line-height:1.8">كل حاجة محتاجة ردك: طلب شغل جديد، عرض جديد، شغل خلص، سؤال، طلب انضمام، صورة مستنية. دوس على الإشعار يوديك لمكانه.</p>
+    ${ntf.unread ? `<div class="mt"><button class="btn ghost small" onclick="readAllNtf()">قرأت الكل</button></div>` : ""}
+    ${ntf.notifications.length ? ntf.notifications.map((n) => `
+      <div class="ntf${n.is_read ? "" : " unread"}" onclick="openNtf(${n.id}, '${esc(n.ref_kind || "")}')">
+        <div class="t">${esc(n.title)}</div>
+        <div class="b">${esc(n.body)}</div>
+        <div class="tm">${new Date(n.created_at + "Z").toLocaleString("ar-EG")}</div>
+      </div>
+    `).join("") : `<p class="muted">مفيش إشعارات — أول ما يحصل حاجة محتاجة ردك هتظهر هنا.</p>`}
+  </div>
   <div class="card">
     <h2>نظرة سريعة</h2>
     <div class="stat-grid">
@@ -1006,6 +1313,8 @@ async function vAdmin() {
       <div class="stat"><b>${c.pending_photos}</b><span>صور مستنية</span></div>
       <div class="stat"><b>${c.open_support}</b><span>أسئلة مفتوحة</span></div>
       <div class="stat"><b>${c.open_leak_requests}</b><span>طلبات كشف تسريب</span></div>
+      <div class="stat"><b>${c.accounts ?? 0}</b><span>حساب (عميل/سباك)</span></div>
+      <div class="stat"><b>${c.unread_notifications ?? 0}</b><span>إشعارات جديدة</span></div>
     </div>
     <div class="notice warn">صيد اليوم — <b>طلبيات جاية: ${ov.hunt.incoming_orders}</b> — بصراحة لسه صفر. <b>نشاط اتجهّز: ${ov.hunt.prepared_activity}</b> — قوائم ومسودات، مش طلبيات. الأهداف: ${esc(ov.hunt.note)}</div>
     <h3>ملخص الصبح (أرقام موثقة بس)</h3>
@@ -1018,7 +1327,7 @@ async function vAdmin() {
     </div>
   </div>
 
-  <div class="card">
+  <div class="card" id="admCerts">
     <h2>شهادات ضمان «سباكك» (${certs.certificates.length})</h2>
     <p class="muted small" style="margin:0 0 10px;line-height:1.8">بتطلع تلقائياً لما شغل تأسيس يخلص — سلسلة SBK-1001… (مش سلسلة الشهادات الورقية).</p>
     ${certs.certificates.length ? certs.certificates.map((c) => `
@@ -1030,7 +1339,18 @@ async function vAdmin() {
     `).join("") : `<p class="muted">لسه مفيش شهادات — أول شهادة بتطلع لما أول شغل تأسيس يخلص.</p>`}
   </div>
 
-  <div class="card">
+  <div class="card" id="admReq">
+    <h2>طلبات الشغل (${admReq.requests.length})</h2>
+    ${admReq.requests.length ? admReq.requests.map((r) => `
+      <div class="offer">
+        <div class="who">${esc(r.customer_name)} — ${esc(r.job_type_label)}</div>
+        <div class="small muted">${esc(r.area)} — ${r.direct_plumber_id ? `طلب مباشر لـ ${esc(r.direct_plumber_name || "")}` : "طلب عام"} — الحالة: ${r.status === "open" ? "مفتوح" : r.status === "chosen" ? "اتختار عرض" : r.status} — عروض: ${r.offers_count}</div>
+        <div class="small muted">${esc(r.description || "")}</div>
+      </div>
+    `).join("") : `<p class="muted">مفيش طلبات شغل.</p>`}
+  </div>
+
+  <div class="card" id="admApp">
     <h2>طلبات انضمام سباكين (${apps.applications.filter((a) => a.status === "pending").length} مستنية)</h2>
     ${apps.applications.length ? apps.applications.map((a) => `
       <div class="offer">
@@ -1044,7 +1364,7 @@ async function vAdmin() {
     `).join("") : `<p class="muted">مفيش طلبات انضمام.</p>`}
   </div>
 
-  <div class="card">
+  <div class="card" id="admPlumb">
     <h2>السباكين — مين ظاهر للعملاء</h2>
     <p class="muted small" style="margin:0 0 10px;line-height:1.8">
       ظاهر للعملاء: <b>${c.visible_plumbers} من ${c.plumbers}</b> — النواة: <b>${c.jad_core} من 10</b> — المخفي (احتياطي): <b>${c.hidden_plumbers}</b>.<br>
@@ -1066,7 +1386,24 @@ async function vAdmin() {
     `).join("")}
   </div>
 
-  <div class="card">
+  <div class="card" id="admAccts">
+    <h2>الحسابات (${accts.accounts.length})</h2>
+    <p class="muted small" style="margin:0 0 10px;line-height:1.8">حسابات العملاء والسباكين — التليفونات مخفية جزئياً، وكلمات المرور مش بتظهر أبداً. الإيقاف بيخرّج الحساب فوراً؛ الحذف بيفك ربط طلباته وحجوزاته من الحساب.</p>
+    ${accts.accounts.length ? accts.accounts.map((a) => `
+      <div class="offer">
+        <div class="who">${esc(a.name)} — ${a.role === "plumber" ? "سباك" : "عميل"}${a.plumber_name ? ` — ${esc(a.plumber_name)}` : ""}</div>
+        <div class="small muted"><span style="direction:ltr">${esc(a.phone_masked || "")}</span> — الحالة: ${a.status === "active" ? "شغال" : "موقوف"} — اتعمل: ${esc(String(a.created_at || "").slice(0, 10))}</div>
+        <div class="mt" style="display:flex;gap:8px;flex-wrap:wrap">
+          ${a.status === "active"
+            ? `<button class="btn danger small" onclick="setAcct(${a.id}, 'disabled')">إيقاف الحساب</button>`
+            : `<button class="btn aqua small" onclick="setAcct(${a.id}, 'active')">تشغيل الحساب</button>`}
+          <button class="btn ghost small" onclick="delAcct(${a.id})">حذف</button>
+        </div>
+      </div>
+    `).join("") : `<p class="muted">لسه مفيش حسابات.</p>`}
+  </div>
+
+  <div class="card" id="admPhotos">
     <h2>صور شغل مستنية الموافقة</h2>
     ${photos.photos.length ? photos.photos.map((w) => `
       <div class="offer">
@@ -1082,7 +1419,7 @@ async function vAdmin() {
     `).join("") : `<p class="muted">مفيش صور مستنية.</p>`}
   </div>
 
-  <div class="card">
+  <div class="card" id="admSup">
     <h2>صندوق التصعيد — أسئلة وطلبات كشف تسريب</h2>
     ${sup.threads.length ? sup.threads.map((t) => `
       <div class="offer">
@@ -1096,7 +1433,7 @@ async function vAdmin() {
     `).join("") : `<p class="muted">الصندوق فاضي.</p>`}
   </div>
 
-  <div class="card">
+  <div class="card" id="admTasks">
     <h2>مهام المكتب</h2>
     ${Object.entries(tasks.roles).map(([k, label]) => `
       <div class="desk">
@@ -1126,6 +1463,38 @@ async function vAdmin() {
       img.classList.remove("hidden");
     } catch {}
   });
+
+  // Bell poll: refresh the unread count every 60s while the admin view
+  // is open (light — one small call, no full re-render).
+  const pollBell = async () => {
+    try {
+      const j = await api("GET", "/api/sabbak/admin/notifications", null, true);
+      const el = document.getElementById("bellCount");
+      if (el) { el.textContent = j.unread; el.style.display = j.unread ? "" : "none"; }
+    } catch {}
+  };
+  ADMIN_POLL = setInterval(pollBell, 60000);
+}
+function scrollToNtf() { const el = document.getElementById("admNtf"); if (el) el.scrollIntoView({ behavior: "smooth" }); }
+async function openNtf(id, refKind) {
+  try { await api("POST", `/api/sabbak/admin/notifications/${id}/read`, {}, true); } catch {}
+  const map = { request: "admReq", offer: "admReq", offer_chosen: "admReq", question: "admReq", job_done: "admCerts", support: "admSup", leak: "admSup", application: "admApp", work_photo: "admPhotos", plumber: "admPlumb" };
+  const el = document.getElementById(map[refKind] || "admNtf");
+  if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+  show("admin"); // refresh the list + bell so the read state updates
+}
+async function readAllNtf() {
+  try { await api("POST", "/api/sabbak/admin/notifications/read-all", {}, true); show("admin"); }
+  catch (e) { toast(e.message); }
+}
+async function setAcct(id, st) {
+  try { await api("POST", `/api/sabbak/admin/accounts/${id}/status`, { status: st }, true); toast(st === "disabled" ? "اتوقف الحساب" : "اتشغل الحساب"); show("admin"); }
+  catch (e) { toast(e.message); }
+}
+async function delAcct(id) {
+  if (!window.confirm("تحذف الحساب ده نهائياً؟ طلباته وحجوزاته هتفضل موجودة بس من غير ربط بالحساب.")) return;
+  try { await api("DELETE", `/api/sabbak/admin/accounts/${id}`, null, true); toast("اتحذف الحساب"); show("admin"); }
+  catch (e) { toast(e.message); }
 }
 async function setPlumberFlag(id, field, value) {
   try {

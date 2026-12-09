@@ -150,6 +150,32 @@ function initSabbak(app, db, deps) {
       booking_id INTEGER NOT NULL UNIQUE, plumber_id INTEGER NOT NULL,
       customer_name TEXT NOT NULL, job_type TEXT NOT NULL, area TEXT DEFAULT 'المحلة الكبرى',
       issued_at TEXT DEFAULT (datetime('now')));
+    -- Accounts (Rony 2026-12-09 10:23 «وابنى الحسابات»): phone is the
+    -- identity key (last-9-digits, same style as the Jad app). No SMS/OTP
+    -- — there is no SMS provider; phone + password, scrypt-hashed with a
+    -- per-account salt (same approach as Jad users). A customer account
+    -- sees «طلباتي»; a plumber account is a CLAIM on a roster profile
+    -- (phone must match the roster phone) and sees «شغلي». A phone that
+    -- is not on the roster cannot self-create a plumber profile.
+    CREATE TABLE IF NOT EXISTS sabbak_accounts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, role TEXT NOT NULL,
+      name TEXT NOT NULL, phone TEXT NOT NULL, phone_key TEXT NOT NULL,
+      password_hash TEXT NOT NULL, salt TEXT NOT NULL,
+      plumber_id INTEGER UNIQUE, status TEXT DEFAULT 'active',
+      created_at TEXT DEFAULT (datetime('now')), last_login_at TEXT);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_sabbak_accounts_key_role ON sabbak_accounts(phone_key, role);
+    CREATE TABLE IF NOT EXISTS sabbak_sessions (
+      token TEXT PRIMARY KEY, account_id INTEGER NOT NULL,
+      expires_at TEXT NOT NULL);
+    -- Notifications (Rony 2026-12-09 10:23 «اعمل اشعارات اعرف منها
+    -- المطلوب»): in-app only — NO phone push in this build (Telegram /
+    -- WhatsApp push needs Rony's channel choice). Admin sees everything;
+    -- a plumber sees only notifications scoped to his plumber_id.
+    CREATE TABLE IF NOT EXISTS sabbak_notifications (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, audience TEXT NOT NULL,
+      plumber_id INTEGER, type TEXT NOT NULL, title TEXT NOT NULL,
+      body TEXT NOT NULL, ref_kind TEXT, ref_id INTEGER,
+      is_read INTEGER DEFAULT 0, created_at TEXT DEFAULT (datetime('now')));
   `);
 
   // Migration for DBs created before the visibility rule (Rony 2026-12-08 23:11):
@@ -208,6 +234,22 @@ function initSabbak(app, db, deps) {
     db.prepare("UPDATE sabbak_plumbers SET name='طارق حلاوة سباك' WHERE id=16 AND name='طارق حالوة سباك'").run();
     db.prepare("UPDATE sabbak_plumbers SET badge='approved' WHERE id IN (5,2,33,46,16,3,23,35,44,38) AND badge != 'approved'").run();
   } catch (e) { console.error("[sabbak] founder migration failed:", e.message); }
+
+  // Migration (2026-12-09): accounts — anonymous requests/bookings/
+  // support threads link to the account that owns them (account_id).
+  // A logged-in customer creates rows already linked; a later register/
+  // login links the rows whose access_token the client presents (the
+  // token IS the proof of ownership). Idempotent (column check first).
+  try {
+    for (const [table] of [["sabbak_requests"], ["sabbak_bookings"], ["sabbak_support"]]) {
+      const cols = db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name);
+      if (!cols.includes("account_id")) db.exec(`ALTER TABLE ${table} ADD COLUMN account_id INTEGER`);
+    }
+    db.exec("CREATE INDEX IF NOT EXISTS idx_sabbak_requests_account ON sabbak_requests(account_id)");
+    db.exec("CREATE INDEX IF NOT EXISTS idx_sabbak_bookings_account ON sabbak_bookings(account_id)");
+    db.exec("CREATE INDEX IF NOT EXISTS idx_sabbak_support_account ON sabbak_support(account_id)");
+    db.exec("CREATE INDEX IF NOT EXISTS idx_sabbak_notif_audience ON sabbak_notifications(audience, plumber_id, is_read)");
+  } catch (e) { console.error("[sabbak] accounts migration failed:", e.message); }
 
   // ---------------------------------------------------------- helpers
   // Public portfolio titles show job type + area ONLY: real customer names
@@ -315,6 +357,128 @@ function initSabbak(app, db, deps) {
     }
     return res.status(401).json({ ok: false, error: "غير مسموح" });
   }
+
+  // ---------------------------------------------------------- accounts
+  // Identity key is the phone (last 9 digits — same style as the Jad
+  // app's phone matching). Passwords are scrypt-hashed with a per-account
+  // salt, exactly like Jad users; hashes/salts never leave the server.
+  function normPhone(p) { return String(p || "").replace(/\D/g, ""); }
+  function phoneKey(p) {
+    const d = normPhone(p);
+    if (d.length < 9) return null;
+    return d.slice(-9);
+  }
+  function hashAccountPw(pw, salt) { return crypto.scryptSync(String(pw || ""), salt, 64).toString("hex"); }
+  function publicAccount(a) {
+    return {
+      id: a.id, role: a.role, name: a.name, phone_masked: maskPhone(a.phone),
+      plumber_id: a.plumber_id || null, status: a.status, created_at: a.created_at,
+    };
+  }
+  function newAccountSession(accountId) {
+    const token = crypto.randomBytes(32).toString("hex");
+    db.prepare("INSERT INTO sabbak_sessions (token,account_id,expires_at) VALUES (?,? ,datetime('now','+30 days'))")
+      .run(token, accountId);
+    db.prepare("UPDATE sabbak_accounts SET last_login_at=datetime('now') WHERE id=?").run(accountId);
+    return token;
+  }
+  // Link anonymous rows (proved by their access_token) to an account.
+  // Only rows that are still unlinked are claimed — a token the client
+  // holds IS the ownership proof, same as the public token-scoped reads.
+  function linkTokensToAccount(accountId, tokens) {
+    const t = tokens || {};
+    let n = 0;
+    for (const tk of (t.requests || [])) {
+      const r = db.prepare("UPDATE sabbak_requests SET account_id=? WHERE access_token=? AND account_id IS NULL").run(accountId, String(tk));
+      n += r.changes;
+    }
+    for (const tk of (t.bookings || [])) {
+      const r = db.prepare("UPDATE sabbak_bookings SET account_id=? WHERE access_token=? AND account_id IS NULL").run(accountId, String(tk));
+      n += r.changes;
+    }
+    for (const tk of (t.support || [])) {
+      const r = db.prepare("UPDATE sabbak_support SET account_id=? WHERE access_token=? AND account_id IS NULL").run(accountId, String(tk));
+      n += r.changes;
+    }
+    return n;
+  }
+  // Strict account gate: Bearer sabbak_sessions token, account active.
+  function sabbakAccount(req, res, next) {
+    const h = req.headers.authorization || "";
+    const token = h.startsWith("Bearer ") ? h.slice(7) : null;
+    if (token) {
+      const s = db.prepare("SELECT * FROM sabbak_sessions WHERE token=? AND expires_at > datetime('now')").get(token);
+      if (s) {
+        const a = db.prepare("SELECT * FROM sabbak_accounts WHERE id=? AND status='active'").get(s.account_id);
+        if (a) { req.account = a; return next(); }
+      }
+    }
+    return res.status(401).json({ ok: false, error: "سجّل دخول الأول" });
+  }
+  // Soft account gate: fills req.account when a valid account token is
+  // present, never rejects — public creates (request/booking/support)
+  // link to the account when logged in, stay anonymous otherwise.
+  function sabbakAccountSoft(req, res, next) {
+    const h = req.headers.authorization || "";
+    const token = h.startsWith("Bearer ") ? h.slice(7) : null;
+    if (token) {
+      const s = db.prepare("SELECT * FROM sabbak_sessions WHERE token=? AND expires_at > datetime('now')").get(token);
+      if (s) {
+        const a = db.prepare("SELECT * FROM sabbak_accounts WHERE id=? AND status='active'").get(s.account_id);
+        if (a) req.account = a;
+      }
+    }
+    next();
+  }
+  // Who is acting as a plumber: the admin demo (Rony as Reda, id 2) or a
+  // real plumber account (his own roster id). Returns null when neither.
+  function resolvePlumberActor(req) {
+    const h = req.headers.authorization || "";
+    const token = h.startsWith("Bearer ") ? h.slice(7) : null;
+    if (token) {
+      const s = db.prepare("SELECT * FROM sessions WHERE token=?").get(token);
+      if (s) {
+        const u = db.prepare("SELECT * FROM users WHERE id=?").get(s.user_id);
+        if (u && u.role === "admin") return { kind: "admin", plumber_id: DEMO_PLUMBER_ID };
+      }
+      const st = db.prepare("SELECT * FROM sabbak_admin_sessions WHERE token=? AND expires_at > datetime('now')").get(token);
+      if (st) return { kind: "admin", plumber_id: DEMO_PLUMBER_ID };
+      const as = db.prepare("SELECT * FROM sabbak_sessions WHERE token=? AND expires_at > datetime('now')").get(token);
+      if (as) {
+        const a = db.prepare("SELECT * FROM sabbak_accounts WHERE id=? AND status='active' AND role='plumber'").get(as.account_id);
+        if (a && a.plumber_id) return { kind: "plumber", plumber_id: a.plumber_id, account: a };
+      }
+    }
+    return null;
+  }
+
+  // ---------------------------------------------------------- notifications
+  // In-app only (no phone push in this build). Admin gets every event;
+  // a plumber gets only events scoped to his plumber_id AND only when he
+  // actually has an account (otherwise nobody would ever read it).
+  // notify() never breaks the main flow — a failure is logged, not thrown.
+  function notify(audience, ev) {
+    try {
+      let plumberId = ev.plumber_id || null;
+      if (audience === "plumber") {
+        if (!plumberId) return;
+        const hasAccount = db.prepare("SELECT id FROM sabbak_accounts WHERE role='plumber' AND plumber_id=? AND status='active'").get(plumberId);
+        if (!hasAccount) return;
+      }
+      db.prepare("INSERT INTO sabbak_notifications (audience,plumber_id,type,title,body,ref_kind,ref_id) VALUES (?,?,?,?,?,?,?)")
+        .run(audience, plumberId, ev.type, ev.title, ev.body, ev.ref_kind || null, ev.ref_id || null);
+    } catch (e) { console.error("[sabbak] notify failed:", e.message); }
+  }
+  function notifyAdmin(ev) { notify("admin", ev); }
+  function notifyPlumber(plumberId, ev) { notify("plumber", { ...ev, plumber_id: plumberId }); }
+  function notifRow(n) {
+    return {
+      id: n.id, audience: n.audience, plumber_id: n.plumber_id, type: n.type,
+      title: n.title, body: n.body, ref_kind: n.ref_kind, ref_id: n.ref_id,
+      is_read: n.is_read === 1, created_at: n.created_at,
+    };
+  }
+  const short = (s, n = 80) => { const t = String(s || "").trim(); return t.length > n ? t.slice(0, n) + "…" : t; };
 
   // ---------------------------------------------------------- PUBLIC routes
   // Roster (masked phones only — never full numbers, never Jad).
@@ -426,7 +590,7 @@ function initSabbak(app, db, deps) {
   // direct_plumber_id (optional): a request addressed to ONE plumber — from
   // his job page («اطلب سباك معتمد») — so only he sees it and his file grows.
   // It must be a VISIBLE plumber; bench/hidden/unknown → 400.
-  app.post("/api/sabbak/requests", (req, res) => {
+  app.post("/api/sabbak/requests", sabbakAccountSoft, (req, res) => {
     const b = req.body || {};
     const name = String(b.customer_name || "").trim();
     if (!name || !JOB_TYPES[b.job_type]) return res.status(400).json({ ok: false, error: "الاسم ونوع الشغل مطلوبين" });
@@ -440,12 +604,27 @@ function initSabbak(app, db, deps) {
     const est = sabbakEstimate(b.job_type, b.bathrooms, b.job_nature, b.pipes, b.insulation);
     const emin = est ? est[0] : null, emax = est ? est[1] : null;
     const token = newToken();
+    const accountId = req.account ? req.account.id : null;
     const r = db.prepare(`INSERT INTO sabbak_requests
-      (access_token,customer_name,job_type,area,timing,description,bathrooms,job_nature,pipes,insulation,estimate_min,estimate_max,direct_plumber_id)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(token, name, b.job_type, String(b.area || "المحلة الكبرى"),
+      (access_token,customer_name,job_type,area,timing,description,bathrooms,job_nature,pipes,insulation,estimate_min,estimate_max,direct_plumber_id,account_id)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(token, name, b.job_type, String(b.area || "المحلة الكبرى"),
       String(b.timing || ""), String(b.description || ""), b.bathrooms ?? null, b.job_nature || null,
-      b.pipes || null, b.insulation || null, emin, emax, directId);
-    res.json({ ok: true, id: r.lastInsertRowid, token, estimate_min: emin, estimate_max: emax, direct_plumber_id: directId });
+      b.pipes || null, b.insulation || null, emin, emax, directId, accountId);
+    const reqId = r.lastInsertRowid;
+    if (directId) {
+      const dp = db.prepare("SELECT name FROM sabbak_plumbers WHERE id=?").get(directId);
+      notifyAdmin({ type: "direct_request", title: "طلب مباشر لسباك",
+        body: `${name} طلب ${dp ? dp.name : ""} مباشرة — ${JOB_TYPES[b.job_type]} — ${String(b.area || "المحلة الكبرى")}`,
+        ref_kind: "request", ref_id: reqId });
+      notifyPlumber(directId, { type: "direct_request", title: "طلب مباشر ليك",
+        body: `${name} طلبك مباشرة — ${JOB_TYPES[b.job_type]} — ${String(b.area || "المحلة الكبرى")}`,
+        ref_kind: "request", ref_id: reqId });
+    } else {
+      notifyAdmin({ type: "request", title: "طلب شغل جديد",
+        body: `${name} — ${JOB_TYPES[b.job_type]} — ${String(b.area || "المحلة الكبرى")}`,
+        ref_kind: "request", ref_id: reqId });
+    }
+    res.json({ ok: true, id: reqId, token, estimate_min: emin, estimate_max: emax, direct_plumber_id: directId });
   });
   app.get("/api/sabbak/requests", (req, res) => {
     const token = String(req.query.token || "");
@@ -468,32 +647,53 @@ function initSabbak(app, db, deps) {
     const rows = db.prepare("SELECT id,customer_name,job_type,area,timing,description,bathrooms,estimate_min,estimate_max,created_at FROM sabbak_requests WHERE status='open' AND direct_plumber_id IS NULL ORDER BY id DESC").all();
     res.json({ ok: true, requests: rows.map(r => ({ ...r, job_type_label: JOB_TYPES[r.job_type] })) });
   });
-  app.post("/api/sabbak/requests/:id/choose", (req, res) => {
+  app.post("/api/sabbak/requests/:id/choose", sabbakAccountSoft, (req, res) => {
     const rq = db.prepare("SELECT * FROM sabbak_requests WHERE id=?").get(req.params.id);
     if (!rq) return res.status(404).json({ ok: false, error: "الطلب غير موجود" });
-    if (rq.access_token !== String((req.body || {}).token || "")) return res.status(403).json({ ok: false, error: "غير مسموح" });
+    // Owner is the access_token holder OR the logged-in account that owns it.
+    const ownsByAccount = req.account && rq.account_id === req.account.id;
+    if (!ownsByAccount && rq.access_token !== String((req.body || {}).token || "")) return res.status(403).json({ ok: false, error: "غير مسموح" });
     const offer = db.prepare("SELECT * FROM sabbak_offers WHERE id=? AND request_id=?").get((req.body || {}).offer_id, rq.id);
     if (!offer) return res.status(404).json({ ok: false, error: "العرض غير موجود" });
     db.prepare("UPDATE sabbak_requests SET status='chosen' WHERE id=?").run(rq.id);
     db.prepare("UPDATE sabbak_offers SET status='chosen' WHERE id=?").run(offer.id);
     db.prepare("UPDATE sabbak_offers SET status='not_chosen' WHERE request_id=? AND id!=?").run(rq.id, offer.id);
     const token = newToken();
-    const bk = db.prepare(`INSERT INTO sabbak_bookings (access_token,plumber_id,customer_name,job_type,area,day,time_slot,notes,request_id,offer_id)
-      VALUES (?,?,?,?,?,?,?,?,?,?)`).run(token, offer.plumber_id, rq.customer_name, rq.job_type, rq.area, "", "", rq.description || "", rq.id, offer.id);
+    const bk = db.prepare(`INSERT INTO sabbak_bookings (access_token,plumber_id,customer_name,job_type,area,day,time_slot,notes,request_id,offer_id,account_id)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(token, offer.plumber_id, rq.customer_name, rq.job_type, rq.area, "", "", rq.description || "", rq.id, offer.id, rq.account_id ?? null);
+    const pl = db.prepare("SELECT name FROM sabbak_plumbers WHERE id=?").get(offer.plumber_id);
+    notifyPlumber(offer.plumber_id, { type: "offer_chosen", title: "اتختار عرضك",
+      body: `${rq.customer_name} اختار عرضك على طلب ${JOB_TYPES[rq.job_type]} — حجز جديد #${bk.lastInsertRowid}`,
+      ref_kind: "booking", ref_id: bk.lastInsertRowid });
+    notifyAdmin({ type: "offer_chosen", title: "عميل اختار عرض",
+      body: `${rq.customer_name} اختار عرض ${pl ? pl.name : ""} على طلب ${JOB_TYPES[rq.job_type]} — حجز #${bk.lastInsertRowid}`,
+      ref_kind: "booking", ref_id: bk.lastInsertRowid });
     res.json({ ok: true, booking_id: bk.lastInsertRowid, booking_token: token });
   });
 
   // Offers: price is required (single number, > 0) + optional duration/material.
-  // Admin-gated (Rony only): only he can send offers as the demo plumber.
+  // Two actors may send an offer:
+  //   1. the admin demo (Rony as Reda, id 2) — the old locked demo path;
+  //   2. a real plumber account — his own roster id, and only on requests
+  //      in his inbox (general open ones, or direct ones addressed to him).
+  // A plumber whose profile is hidden (bench) cannot offer — his offers
+  // would leak a hidden plumber to customers.
   const DEMO_PLUMBER_ID = 2;
-  app.post("/api/sabbak/offers", sabbakAdmin, (req, res) => {
+  app.post("/api/sabbak/offers", (req, res) => {
+    const actor = resolvePlumberActor(req);
+    if (!actor) return res.status(401).json({ ok: false, error: "سجّل دخول الأول" });
     const b = req.body || {};
     const rq = db.prepare("SELECT * FROM sabbak_requests WHERE id=? AND status='open'").get(b.request_id);
     if (!rq) return res.status(404).json({ ok: false, error: "الطلب غير موجود أو مغلق" });
     // A direct request belongs to its plumber only — nobody else may offer on it.
-    if (rq.direct_plumber_id && rq.direct_plumber_id !== DEMO_PLUMBER_ID)
+    if (rq.direct_plumber_id && rq.direct_plumber_id !== actor.plumber_id)
       return res.status(403).json({ ok: false, error: "الطلب ده موجّه لسباك تاني" });
-    if (Number(b.plumber_id) !== DEMO_PLUMBER_ID) return res.status(403).json({ ok: false, error: "دخول السباكين الحقيقي لسه في مرحلة لاحقة — العرض التجريبي لرضا رمضان بس" });
+    if (actor.kind === "admin" && Number(b.plumber_id) !== DEMO_PLUMBER_ID)
+      return res.status(403).json({ ok: false, error: "العرض التجريبي لرضا رمضان بس — السباكين الحقيقيين بيدخلوا بحسابهم" });
+    if (actor.kind === "plumber") {
+      const me = db.prepare("SELECT * FROM sabbak_plumbers WHERE id=?").get(actor.plumber_id);
+      if (!me || !me.visible) return res.status(403).json({ ok: false, error: "ملفك مخفي — استنى التفعيل من الإدارة" });
+    }
     if (!String(b.message || "").trim()) return res.status(400).json({ ok: false, error: "اكتب رسالة العرض" });
     const price = Number(b.price);
     if (!Number.isFinite(price) || price <= 0) return res.status(400).json({ ok: false, error: "السعر مطلوب — اكتب سعر العرض (أكبر من صفر)" });
@@ -502,21 +702,31 @@ function initSabbak(app, db, deps) {
     if (duration !== null && (!Number.isInteger(duration) || duration <= 0)) return res.status(400).json({ ok: false, error: "مدة الشغل لازم تكون عدد أيام صحيح" });
     const material = String(b.material || "").trim() || null;
     const r = db.prepare("INSERT INTO sabbak_offers (request_id,plumber_id,message,price,duration_days,material) VALUES (?,?,?,?,?,?)")
-      .run(rq.id, DEMO_PLUMBER_ID, String(b.message).trim(), price, duration, material);
+      .run(rq.id, actor.plumber_id, String(b.message).trim(), price, duration, material);
+    const pl = db.prepare("SELECT name FROM sabbak_plumbers WHERE id=?").get(actor.plumber_id);
+    notifyAdmin({ type: "offer", title: "عرض جديد على طلب",
+      body: `${pl ? pl.name : ""} بعت عرض بـ ${price} جنيه على طلب ${JOB_TYPES[rq.job_type]} — ${rq.customer_name}`,
+      ref_kind: "request", ref_id: rq.id });
     res.json({ ok: true, id: r.lastInsertRowid });
   });
-  app.post("/api/sabbak/offers/:id/questions", (req, res) => {
+  app.post("/api/sabbak/offers/:id/questions", sabbakAccountSoft, (req, res) => {
     const offer = db.prepare("SELECT * FROM sabbak_offers WHERE id=?").get(req.params.id);
     if (!offer) return res.status(404).json({ ok: false, error: "العرض غير موجود" });
     if (!String((req.body || {}).question || "").trim()) return res.status(400).json({ ok: false, error: "اكتب سؤالك" });
     const r = db.prepare("INSERT INTO sabbak_questions (offer_id,question) VALUES (?,?)").run(offer.id, String(req.body.question).trim());
+    const pl = db.prepare("SELECT name FROM sabbak_plumbers WHERE id=?").get(offer.plumber_id);
+    notifyPlumber(offer.plumber_id, { type: "question", title: "سؤال جديد على عرضك",
+      body: `عميل سأل على عرضك (${pl ? pl.name : ""}): ${short((req.body || {}).question, 80)}`,
+      ref_kind: "offer", ref_id: offer.id });
     res.json({ ok: true, id: r.lastInsertRowid });
   });
-  // Answering a customer question as the demo plumber is also admin-gated
-  // (same lock as offers/status: only Rony acts as Reda in the demo).
-  app.post("/api/sabbak/offers/:id/answer", sabbakAdmin, (req, res) => {
+  // Answering a customer question: the plumber who owns the offer (admin
+  // demo as Reda, or the real plumber account). Admin path kept as before.
+  app.post("/api/sabbak/offers/:id/answer", (req, res) => {
+    const actor = resolvePlumberActor(req);
+    if (!actor) return res.status(401).json({ ok: false, error: "سجّل دخول الأول" });
     const offer = db.prepare("SELECT * FROM sabbak_offers WHERE id=?").get(req.params.id);
-    if (!offer || offer.plumber_id !== DEMO_PLUMBER_ID) return res.status(404).json({ ok: false, error: "العرض غير موجود" });
+    if (!offer || offer.plumber_id !== actor.plumber_id) return res.status(404).json({ ok: false, error: "العرض غير موجود" });
     const qid = Number((req.body || {}).question_id);
     if (!qid) return res.status(400).json({ ok: false, error: "رقم السؤال مطلوب" });
     const q = db.prepare("SELECT * FROM sabbak_questions WHERE id=? AND offer_id=?").get(qid, offer.id);
@@ -530,15 +740,16 @@ function initSabbak(app, db, deps) {
   // Direct booking accepts VISIBLE plumbers only — a bench/hidden plumber
   // id is a 404, same as his (non-existent) public profile. This closes the
   // hole flagged in the job-page build (Rony 2026-12-09).
-  app.post("/api/sabbak/bookings", (req, res) => {
+  app.post("/api/sabbak/bookings", sabbakAccountSoft, (req, res) => {
     const b = req.body || {};
     const pl = db.prepare("SELECT * FROM sabbak_plumbers WHERE id=?").get(b.plumber_id);
     if (!pl || !pl.visible) return res.status(404).json({ ok: false, error: "سباك غير موجود" });
     if (!String(b.customer_name || "").trim() || !JOB_TYPES[b.job_type]) return res.status(400).json({ ok: false, error: "الاسم ونوع الشغل مطلوبين" });
     const token = newToken();
-    const r = db.prepare(`INSERT INTO sabbak_bookings (access_token,plumber_id,customer_name,job_type,area,day,time_slot,notes)
-      VALUES (?,?,?,?,?,?,?,?)`).run(token, pl.id, String(b.customer_name).trim(), b.job_type,
-      String(b.area || "المحلة الكبرى"), String(b.day || ""), String(b.time_slot || ""), String(b.notes || ""));
+    const r = db.prepare(`INSERT INTO sabbak_bookings (access_token,plumber_id,customer_name,job_type,area,day,time_slot,notes,account_id)
+      VALUES (?,?,?,?,?,?,?,?,?)`).run(token, pl.id, String(b.customer_name).trim(), b.job_type,
+      String(b.area || "المحلة الكبرى"), String(b.day || ""), String(b.time_slot || ""), String(b.notes || ""),
+      req.account ? req.account.id : null);
     res.json({ ok: true, id: r.lastInsertRowid, token });
   });
   app.get("/api/sabbak/bookings", (req, res) => {
@@ -548,14 +759,17 @@ function initSabbak(app, db, deps) {
       JOIN sabbak_plumbers p ON p.id=b.plumber_id WHERE b.access_token=? ORDER BY b.id DESC`).all(token);
     res.json({ ok: true, bookings: rows.map(r => ({ ...r, job_type_label: JOB_TYPES[r.job_type], certificate: certificateForBooking(r.id) })) });
   });
-  // Admin-gated: only Rony can mark a booking done (demo plumber). Marking
-  // done requires the plumber's confirmation that he told the customer the
-  // rating matters for his file (rating_confirmed) — stored as rating_prompted.
+  // Marking a booking done/accepted: the plumber who owns it — admin demo
+  // as Reda, or the real plumber account. Marking done requires the
+  // plumber's confirmation that he told the customer the rating matters
+  // for his file (rating_confirmed) — stored as rating_prompted.
   // A تأسيس booking flipping to done issues a سباكك certificate (SBK-1001…).
-  app.post("/api/sabbak/bookings/:id/status", sabbakAdmin, (req, res) => {
+  app.post("/api/sabbak/bookings/:id/status", (req, res) => {
+    const actor = resolvePlumberActor(req);
+    if (!actor) return res.status(401).json({ ok: false, error: "سجّل دخول الأول" });
     const bk = db.prepare("SELECT * FROM sabbak_bookings WHERE id=?").get(req.params.id);
     if (!bk) return res.status(404).json({ ok: false, error: "الحجز غير موجود" });
-    if (bk.plumber_id !== DEMO_PLUMBER_ID) return res.status(403).json({ ok: false, error: "غير مسموح" });
+    if (bk.plumber_id !== actor.plumber_id) return res.status(403).json({ ok: false, error: "غير مسموح" });
     const st = String((req.body || {}).status || "");
     if (!["accepted", "done"].includes(st)) return res.status(400).json({ ok: false, error: "حالة غير صحيحة" });
     if (st === "done" && !(req.body || {}).rating_confirmed)
@@ -568,13 +782,18 @@ function initSabbak(app, db, deps) {
       // and the warranty start for تأسيس (via the certificate's issued_at).
       db.prepare("UPDATE sabbak_bookings SET completed_at=datetime('now') WHERE id=? AND completed_at IS NULL").run(bk.id);
       if (bk.job_type === "tasiss") { issueCertificate(bk); certificate = certificateForBooking(bk.id); }
+      const pl = db.prepare("SELECT name FROM sabbak_plumbers WHERE id=?").get(bk.plumber_id);
+      notifyAdmin({ type: "job_done", title: "شغل خلص",
+        body: `${pl ? pl.name : ""} خلّص شغل ${JOB_TYPES[bk.job_type]} — حجز #${bk.id}${bk.job_type === "tasiss" ? " — شهادة ضمان طلعت، والتقييم مستني" : " — التقييم مستني"}`,
+        ref_kind: "booking", ref_id: bk.id });
     }
     res.json({ ok: true, certificate });
   });
-  app.post("/api/sabbak/bookings/:id/rate", (req, res) => {
+  app.post("/api/sabbak/bookings/:id/rate", sabbakAccountSoft, (req, res) => {
     const bk = db.prepare("SELECT * FROM sabbak_bookings WHERE id=?").get(req.params.id);
     if (!bk) return res.status(404).json({ ok: false, error: "الحجز غير موجود" });
-    if (bk.access_token !== String((req.body || {}).token || "")) return res.status(403).json({ ok: false, error: "غير مسموح" });
+    const ownsByAccount = req.account && bk.account_id === req.account.id;
+    if (!ownsByAccount && bk.access_token !== String((req.body || {}).token || "")) return res.status(403).json({ ok: false, error: "غير مسموح" });
     if (bk.status !== "done") return res.status(400).json({ ok: false, error: "التقييم بعد ما الشغل يخلص" });
     const stars = Number((req.body || {}).stars);
     if (!(stars >= 1 && stars <= 5)) return res.status(400).json({ ok: false, error: "قيّم من نجمة لـ 5 نجوم" });
@@ -590,23 +809,29 @@ function initSabbak(app, db, deps) {
     if (!String(b.name || "").trim() || !String(b.phone || "").trim()) return res.status(400).json({ ok: false, error: "الاسم والتليفون مطلوبين" });
     const r = db.prepare("INSERT INTO sabbak_applications (name,phone,area,specialties) VALUES (?,?,?,?)")
       .run(String(b.name).trim(), String(b.phone).trim(), String(b.area || "المحلة الكبرى"), String(b.specialties || ""));
+    notifyAdmin({ type: "application", title: "طلب انضمام سباك جديد",
+      body: `${String(b.name).trim()} — ${String(b.phone).trim()} — ${String(b.area || "المحلة الكبرى")}${String(b.specialties || "").trim() ? " — " + String(b.specialties).trim() : ""}`,
+      ref_kind: "application", ref_id: r.lastInsertRowid });
     res.json({ ok: true, id: r.lastInsertRowid });
   });
 
-  // Work-photo submission (demo plumber; admin approves before it shows).
+  // Work-photo submission (the plumber who owns the photo — admin demo as
+  // Reda, or the real plumber account). Was unauthenticated before this
+  // build (anyone could post as plumber 2); the account gate closes it.
   // phase: 'before' | 'after' (default 'after'). booking_id (optional)
   // ties the photo to one job so it shows on that job's sticker page —
-  // the booking must exist and belong to the demo plumber.
+  // the booking must exist and belong to the same plumber.
   app.post("/api/sabbak/work-photos", (req, res) => {
+    const actor = resolvePlumberActor(req);
+    if (!actor) return res.status(401).json({ ok: false, error: "سجّل دخول الأول" });
     const b = req.body || {};
-    if (Number(b.plumber_id) !== DEMO_PLUMBER_ID) return res.status(403).json({ ok: false, error: "غير مسموح" });
     const phase = String(b.phase || "after");
     if (!["before", "after"].includes(phase)) return res.status(400).json({ ok: false, error: "المرحلة لازم تكون «قبل» أو «بعد»" });
     let bookingId = null;
     if (b.booking_id !== undefined && b.booking_id !== null && b.booking_id !== "") {
       bookingId = Number(b.booking_id);
       const bk = db.prepare("SELECT * FROM sabbak_bookings WHERE id=?").get(bookingId);
-      if (!bk || bk.plumber_id !== DEMO_PLUMBER_ID) return res.status(400).json({ ok: false, error: "الحجز غير موجود" });
+      if (!bk || bk.plumber_id !== actor.plumber_id) return res.status(400).json({ ok: false, error: "الحجز غير موجود" });
     }
     const data = String(b.photo_data || "");
     const m = data.match(/^data:image\/(jpeg|png);base64,([A-Za-z0-9+/=]+)$/);
@@ -614,25 +839,33 @@ function initSabbak(app, db, deps) {
     const buf = Buffer.from(m[2], "base64");
     if (buf.length > 1500000) return res.status(400).json({ ok: false, error: "الصورة كبيرة — أقل من 1.5 ميجا" });
     const r = db.prepare("INSERT INTO sabbak_work_photos (plumber_id,job_title,file_path,phase,booking_id) VALUES (?,?,?,?,?)")
-      .run(DEMO_PLUMBER_ID, String(b.job_title || "شغل جديد").trim(), "pending-file", phase, bookingId);
+      .run(actor.plumber_id, String(b.job_title || "شغل جديد").trim(), "pending-file", phase, bookingId);
     const file = path.join(UPLOADS_DIR, `sabbak-wp-${r.lastInsertRowid}.jpg`);
     fs.writeFileSync(file, buf);
     db.prepare("UPDATE sabbak_work_photos SET file_path=? WHERE id=?").run(file, r.lastInsertRowid);
+    const pl = db.prepare("SELECT name FROM sabbak_plumbers WHERE id=?").get(actor.plumber_id);
+    notifyAdmin({ type: "work_photo", title: "صورة شغل مستنية الموافقة",
+      body: `${pl ? pl.name : ""} بعت صورة: ${short(b.job_title || "شغل جديد", 60)}${bookingId ? ` — حجز #${bookingId}` : ""}`,
+      ref_kind: "work_photo", ref_id: r.lastInsertRowid });
     res.json({ ok: true, id: r.lastInsertRowid });
   });
 
   // Customer service: virtual number → in-app chat. Auto-answer from real
   // app facts first; leak-detection booking intents go straight to the admin
   // inbox (a human books it). No real phone anywhere in these responses.
-  app.post("/api/sabbak/support", (req, res) => {
+  app.post("/api/sabbak/support", sabbakAccountSoft, (req, res) => {
     const q = String((req.body || {}).question || "").trim();
     if (!q) return res.status(400).json({ ok: false, error: "اكتب سؤالك" });
     const token = String((req.body || {}).token || "") || newToken();
     const isLeak = leakIntent(q);
     const answer = isLeak ? null : faqAnswer(q);
     const kind = isLeak ? "leak_detection" : "question";
-    const r = db.prepare("INSERT INTO sabbak_support (access_token,kind,question,answer,status) VALUES (?,?,?,?,?)")
-      .run(token, kind, q, answer, answer ? "replied" : "open");
+    const r = db.prepare("INSERT INTO sabbak_support (access_token,kind,question,answer,status,account_id) VALUES (?,?,?,?,?,?)")
+      .run(token, kind, q, answer, answer ? "replied" : "open", req.account ? req.account.id : null);
+    if (!answer) {
+      notifyAdmin({ type: isLeak ? "leak" : "support", title: isLeak ? "طلب كشف تسريب" : "سؤال محتاج رد",
+        body: short(q, 100), ref_kind: "support", ref_id: r.lastInsertRowid });
+    }
     res.json({
       ok: true, id: r.lastInsertRowid, token,
       escalated: !answer,
@@ -650,7 +883,7 @@ function initSabbak(app, db, deps) {
 
   // Leak-detection service request (device pinpointing, area الشعبية).
   // Goes to the admin-only escalation inbox — a booking needs a human.
-  app.post("/api/sabbak/leak-detection", (req, res) => {
+  app.post("/api/sabbak/leak-detection", sabbakAccountSoft, (req, res) => {
     const b = req.body || {};
     const name = String(b.name || "").trim();
     const desc = String(b.description || "").trim();
@@ -658,8 +891,10 @@ function initSabbak(app, db, deps) {
     const token = newToken();
     const q = `طلب كشف تسريب — ${name} — ${LEAK_AREA} — ${desc}` +
       (b.preferred_time ? ` — المعاد المناسب: ${String(b.preferred_time)}` : "");
-    const r = db.prepare("INSERT INTO sabbak_support (access_token,kind,question,status) VALUES (?,?,?,?)")
-      .run(token, "leak_detection", q, "open");
+    const r = db.prepare("INSERT INTO sabbak_support (access_token,kind,question,status,account_id) VALUES (?,?,?,?,?)")
+      .run(token, "leak_detection", q, "open", req.account ? req.account.id : null);
+    notifyAdmin({ type: "leak", title: "طلب كشف تسريب",
+      body: short(q, 100), ref_kind: "support", ref_id: r.lastInsertRowid });
     res.json({ ok: true, id: r.lastInsertRowid, token, area: LEAK_AREA,
       notice: "تم تحويل طلبك للمسؤول وهيرد عليك" });
   });
@@ -690,6 +925,162 @@ function initSabbak(app, db, deps) {
       bookings: bookings.map(b => ({ ...b, job_type_label: JOB_TYPES[b.job_type], certificate: certificateForBooking(b.id) })),
       jad_points: jadPoints,
     });
+  });
+
+  // ---------------------------------------------------------- ACCOUNTS
+  // Customer register/login + plumber claim. Identity key = phone
+  // (last 9 digits). A customer account owns «طلباتي»; a plumber account
+  // is a claim on a roster profile (phone must match the roster phone).
+  // Register/login accept the client's anonymous tokens and link those
+  // rows to the account — the token IS the ownership proof.
+  app.post("/api/sabbak/auth/register", (req, res) => {
+    const b = req.body || {};
+    const name = String(b.name || "").trim();
+    const key = phoneKey(b.phone);
+    const pw = String(b.password || "");
+    if (name.length < 2) return res.status(400).json({ ok: false, error: "اكتب اسمك" });
+    if (!key) return res.status(400).json({ ok: false, error: "اكتب تليفون صحيح (11 رقم)" });
+    if (pw.length < 6) return res.status(400).json({ ok: false, error: "كلمة المرور 6 حروف على الأقل" });
+    const dup = db.prepare("SELECT id FROM sabbak_accounts WHERE phone_key=? AND role='customer'").get(key);
+    if (dup) return res.status(400).json({ ok: false, error: "التليفون ده مسجّل قبل كده — سجّل دخول" });
+    const salt = crypto.randomBytes(16).toString("hex");
+    const r = db.prepare("INSERT INTO sabbak_accounts (role,name,phone,phone_key,password_hash,salt) VALUES ('customer',?,?,?,?,?)")
+      .run(name, normPhone(b.phone), key, hashAccountPw(pw, salt), salt);
+    const linked = linkTokensToAccount(r.lastInsertRowid, b.tokens);
+    const token = newAccountSession(r.lastInsertRowid);
+    const a = db.prepare("SELECT * FROM sabbak_accounts WHERE id=?").get(r.lastInsertRowid);
+    res.json({ ok: true, token, linked, account: publicAccount(a) });
+  });
+  app.post("/api/sabbak/auth/login", (req, res) => {
+    const b = req.body || {};
+    const key = phoneKey(b.phone);
+    const pw = String(b.password || "");
+    if (!key || !pw) return res.status(401).json({ ok: false, error: "التليفون أو كلمة المرور غلط" });
+    const role = String(b.role || "");
+    let accounts = [];
+    if (role === "customer" || role === "plumber") {
+      accounts = db.prepare("SELECT * FROM sabbak_accounts WHERE phone_key=? AND role=?").all(key, role);
+    } else {
+      accounts = db.prepare("SELECT * FROM sabbak_accounts WHERE phone_key=?").all(key);
+      if (accounts.length > 1)
+        return res.status(409).json({ ok: false, error: "التليفون ده ليه حسابين — اختار: عميل ولا سباك", roles: accounts.map(a => a.role) });
+    }
+    const a = accounts[0];
+    if (!a || a.status !== "active" || hashAccountPw(pw, a.salt) !== a.password_hash)
+      return res.status(401).json({ ok: false, error: "التليفون أو كلمة المرور غلط" });
+    const linked = linkTokensToAccount(a.id, b.tokens);
+    const token = newAccountSession(a.id);
+    res.json({ ok: true, token, linked, account: publicAccount(a) });
+  });
+  // A roster plumber claims his profile: phone must match the roster
+  // phone (last 9 digits) and the profile must not be claimed yet. The
+  // account name comes from the roster (source of truth), not the client.
+  app.post("/api/sabbak/auth/plumber-claim", (req, res) => {
+    const b = req.body || {};
+    const key = phoneKey(b.phone);
+    const pw = String(b.password || "");
+    if (!key) return res.status(400).json({ ok: false, error: "اكتب تليفون صحيح (11 رقم)" });
+    if (pw.length < 6) return res.status(400).json({ ok: false, error: "كلمة المرور 6 حروف على الأقل" });
+    const roster = db.prepare("SELECT * FROM sabbak_plumbers WHERE phone IS NOT NULL AND phone != ''").all();
+    const pl = roster.find(p => phoneKey(p.phone) === key);
+    if (!pl) return res.status(404).json({ ok: false, error: "التليفون ده مش في قايمة السباكين — ابعت طلب انضمام من الرئيسية" });
+    const dup = db.prepare("SELECT id FROM sabbak_accounts WHERE plumber_id=?").get(pl.id);
+    if (dup) return res.status(400).json({ ok: false, error: "الملف ده متفعل قبل كده — سجّل دخول" });
+    const salt = crypto.randomBytes(16).toString("hex");
+    const r = db.prepare("INSERT INTO sabbak_accounts (role,name,phone,phone_key,password_hash,salt,plumber_id) VALUES ('plumber',?,?,?,?,?,?)")
+      .run(pl.name, normPhone(pl.phone), key, hashAccountPw(pw, salt), salt, pl.id);
+    const token = newAccountSession(r.lastInsertRowid);
+    const a = db.prepare("SELECT * FROM sabbak_accounts WHERE id=?").get(r.lastInsertRowid);
+    res.json({ ok: true, token, linked: 0, account: publicAccount(a) });
+  });
+  app.post("/api/sabbak/auth/logout", sabbakAccount, (req, res) => {
+    const h = req.headers.authorization || "";
+    const token = h.startsWith("Bearer ") ? h.slice(7) : null;
+    if (token) db.prepare("DELETE FROM sabbak_sessions WHERE token=?").run(token);
+    res.json({ ok: true });
+  });
+  app.get("/api/sabbak/auth/me", sabbakAccount, (req, res) => {
+    let unread = 0;
+    if (req.account.role === "plumber" && req.account.plumber_id) {
+      unread = db.prepare("SELECT COUNT(*) c FROM sabbak_notifications WHERE audience='plumber' AND plumber_id=? AND is_read=0").get(req.account.plumber_id).c;
+    }
+    res.json({ ok: true, account: publicAccount(req.account), unread_notifications: unread });
+  });
+
+  // Logged-in customer's own requests/bookings (account-scoped — same
+  // shape as the token-scoped public reads, so the client merges them).
+  function enrichRequests(rows) {
+    return rows.map(rq => {
+      const dp = rq.direct_plumber_id ? db.prepare("SELECT name FROM sabbak_plumbers WHERE id=?").get(rq.direct_plumber_id) : null;
+      const offers = db.prepare("SELECT o.*, p.name AS plumber_name, p.badge FROM sabbak_offers o JOIN sabbak_plumbers p ON p.id=o.plumber_id WHERE o.request_id=? ORDER BY CASE WHEN o.price IS NULL THEN 1 ELSE 0 END, o.price ASC, o.id").all(rq.id)
+        .map(o => ({
+          ...o, plumber_name: o.plumber_name, badge: o.badge,
+          questions: db.prepare("SELECT * FROM sabbak_questions WHERE offer_id=? ORDER BY id").all(o.id),
+        }));
+      return { ...rq, direct_plumber_name: dp ? dp.name : null, job_type_label: JOB_TYPES[rq.job_type], offers };
+    });
+  }
+  app.get("/api/sabbak/me/requests", sabbakAccount, (req, res) => {
+    const rows = db.prepare("SELECT * FROM sabbak_requests WHERE account_id=? ORDER BY id DESC").all(req.account.id);
+    res.json({ ok: true, requests: enrichRequests(rows) });
+  });
+  app.get("/api/sabbak/me/bookings", sabbakAccount, (req, res) => {
+    const rows = db.prepare(`SELECT b.*, p.name AS plumber_name, p.badge FROM sabbak_bookings b
+      JOIN sabbak_plumbers p ON p.id=b.plumber_id WHERE b.account_id=? ORDER BY b.id DESC`).all(req.account.id);
+    res.json({ ok: true, bookings: rows.map(r => ({ ...r, job_type_label: JOB_TYPES[r.job_type], certificate: certificateForBooking(r.id) })) });
+  });
+
+  // Real plumber workspace — the account's own inbox, offers, bookings,
+  // points. A plumber sees ONLY his own data (no roster, no other
+  // plumber, no office). Same shape as the admin demo, scoped by account.
+  app.get("/api/sabbak/plumber/me", sabbakAccount, (req, res) => {
+    if (req.account.role !== "plumber" || !req.account.plumber_id)
+      return res.status(403).json({ ok: false, error: "الحساب ده مش حساب سباك" });
+    const row = db.prepare("SELECT * FROM sabbak_plumbers WHERE id=?").get(req.account.plumber_id);
+    if (!row) return res.status(404).json({ ok: false, error: "الملف غير موجود" });
+    const pid = row.id;
+    const open = db.prepare("SELECT id,customer_name,job_type,area,timing,description,bathrooms,estimate_min,estimate_max,direct_plumber_id,created_at FROM sabbak_requests WHERE status='open' AND (direct_plumber_id IS NULL OR direct_plumber_id=?) ORDER BY id DESC").all(pid);
+    const bookings = db.prepare(`SELECT b.*, p.name AS plumber_name FROM sabbak_bookings b JOIN sabbak_plumbers p ON p.id=b.plumber_id WHERE b.plumber_id=? ORDER BY b.id DESC`).all(pid);
+    const myOffers = db.prepare(`SELECT o.*, r.customer_name, r.job_type, r.area FROM sabbak_offers o
+      JOIN sabbak_requests r ON r.id=o.request_id WHERE o.plumber_id=? ORDER BY o.id DESC`).all(pid);
+    for (const o of myOffers)
+      o.questions = db.prepare("SELECT * FROM sabbak_questions WHERE offer_id=? ORDER BY id").all(o.id);
+    let jadPoints = null;
+    try {
+      const key = phoneKey(row.phone);
+      const techs = db.prepare("SELECT points, phone, name FROM users WHERE role='technician'").all();
+      const u = techs.find(t => (key && phoneKey(t.phone) === key) || String(t.name || "").includes(row.name.replace(" سباك", "")));
+      if (u) jadPoints = u.points;
+    } catch {}
+    const unread = db.prepare("SELECT COUNT(*) c FROM sabbak_notifications WHERE audience='plumber' AND plumber_id=? AND is_read=0").get(pid).c;
+    res.json({
+      ok: true,
+      plumber: publicPlumber(row, true, true),
+      open_requests: open.map(r => ({ ...r, job_type_label: JOB_TYPES[r.job_type] })),
+      my_offers: myOffers.map(o => ({ ...o, job_type_label: JOB_TYPES[o.job_type] })),
+      bookings: bookings.map(b => ({ ...b, job_type_label: JOB_TYPES[b.job_type], certificate: certificateForBooking(b.id) })),
+      jad_points: jadPoints,
+      unread_notifications: unread,
+    });
+  });
+  app.get("/api/sabbak/plumber/notifications", sabbakAccount, (req, res) => {
+    if (req.account.role !== "plumber" || !req.account.plumber_id)
+      return res.status(403).json({ ok: false, error: "الحساب ده مش حساب سباك" });
+    const rows = db.prepare("SELECT * FROM sabbak_notifications WHERE audience='plumber' AND plumber_id=? ORDER BY id DESC LIMIT 100").all(req.account.plumber_id);
+    const unread = db.prepare("SELECT COUNT(*) c FROM sabbak_notifications WHERE audience='plumber' AND plumber_id=? AND is_read=0").get(req.account.plumber_id).c;
+    res.json({ ok: true, unread, notifications: rows.map(notifRow) });
+  });
+  app.post("/api/sabbak/plumber/notifications/:id/read", sabbakAccount, (req, res) => {
+    if (req.account.role !== "plumber" || !req.account.plumber_id)
+      return res.status(403).json({ ok: false, error: "الحساب ده مش حساب سباك" });
+    db.prepare("UPDATE sabbak_notifications SET is_read=1 WHERE id=? AND audience='plumber' AND plumber_id=?").run(req.params.id, req.account.plumber_id);
+    res.json({ ok: true });
+  });
+  app.post("/api/sabbak/plumber/notifications/read-all", sabbakAccount, (req, res) => {
+    if (req.account.role !== "plumber" || !req.account.plumber_id)
+      return res.status(403).json({ ok: false, error: "الحساب ده مش حساب سباك" });
+    db.prepare("UPDATE sabbak_notifications SET is_read=1 WHERE audience='plumber' AND plumber_id=? AND is_read=0").run(req.account.plumber_id);
+    res.json({ ok: true });
   });
 
   // ---------------------------------------------------------- ADMIN routes
@@ -728,11 +1119,64 @@ function initSabbak(app, db, deps) {
         open_support: db.prepare("SELECT COUNT(*) c FROM sabbak_support WHERE status='open'").get().c,
         open_leak_requests: db.prepare("SELECT COUNT(*) c FROM sabbak_support WHERE status='open' AND kind='leak_detection'").get().c,
         open_tasks: db.prepare("SELECT COUNT(*) c FROM sabbak_office_tasks WHERE status='open'").get().c,
+        accounts: db.prepare("SELECT COUNT(*) c FROM sabbak_accounts").get().c,
+        customer_accounts: db.prepare("SELECT COUNT(*) c FROM sabbak_accounts WHERE role='customer'").get().c,
+        plumber_accounts: db.prepare("SELECT COUNT(*) c FROM sabbak_accounts WHERE role='plumber'").get().c,
+        unread_notifications: db.prepare("SELECT COUNT(*) c FROM sabbak_notifications WHERE audience='admin' AND is_read=0").get().c,
       },
       hunt: { targets: 0, note: "بانتظار أول قائمة أهداف", incoming_orders: 0, prepared_activity: 0 },
       jad_totals: jadTotals,
       figures: OFFICE_FIGURES,
     });
+  });
+
+  // Admin notification center (Rony 2026-12-09 10:23): bell + unread
+  // count + newest-first list. Each row carries type + Arabic text + a
+  // ref into the admin view (request/job/plumber/application/photo/inbox).
+  app.get("/api/sabbak/admin/notifications", sabbakAdmin, (req, res) => {
+    const rows = db.prepare("SELECT * FROM sabbak_notifications WHERE audience='admin' ORDER BY id DESC LIMIT 100").all();
+    const unread = db.prepare("SELECT COUNT(*) c FROM sabbak_notifications WHERE audience='admin' AND is_read=0").get().c;
+    res.json({ ok: true, unread, notifications: rows.map(notifRow) });
+  });
+  app.post("/api/sabbak/admin/notifications/:id/read", sabbakAdmin, (req, res) => {
+    db.prepare("UPDATE sabbak_notifications SET is_read=1 WHERE id=? AND audience='admin'").run(req.params.id);
+    res.json({ ok: true });
+  });
+  app.post("/api/sabbak/admin/notifications/read-all", sabbakAdmin, (req, res) => {
+    db.prepare("UPDATE sabbak_notifications SET is_read=1 WHERE audience='admin' AND is_read=0").run();
+    res.json({ ok: true });
+  });
+
+  // Admin account management: read-only list + disable/enable + delete.
+  // Passwords are hashed and never returned; no password reset here
+  // (the Jad app has its own phone-verified admin reset — out of scope).
+  // Delete also unlinks the account's rows (they fall back to token access).
+  app.get("/api/sabbak/admin/accounts", sabbakAdmin, (req, res) => {
+    const rows = db.prepare(`SELECT a.*, p.name AS plumber_name FROM sabbak_accounts a
+      LEFT JOIN sabbak_plumbers p ON p.id=a.plumber_id ORDER BY a.id DESC`).all();
+    res.json({
+      ok: true,
+      accounts: rows.map(a => ({ ...publicAccount(a), plumber_name: a.plumber_name || null, last_login_at: a.last_login_at || null })),
+    });
+  });
+  app.post("/api/sabbak/admin/accounts/:id/status", sabbakAdmin, (req, res) => {
+    const a = db.prepare("SELECT * FROM sabbak_accounts WHERE id=?").get(req.params.id);
+    if (!a) return res.status(404).json({ ok: false, error: "الحساب غير موجود" });
+    const st = String((req.body || {}).status || "");
+    if (!["active", "disabled"].includes(st)) return res.status(400).json({ ok: false, error: "حالة غير صحيحة" });
+    db.prepare("UPDATE sabbak_accounts SET status=? WHERE id=?").run(st, a.id);
+    if (st === "disabled") db.prepare("DELETE FROM sabbak_sessions WHERE account_id=?").run(a.id);
+    res.json({ ok: true });
+  });
+  app.delete("/api/sabbak/admin/accounts/:id", sabbakAdmin, (req, res) => {
+    const a = db.prepare("SELECT * FROM sabbak_accounts WHERE id=?").get(req.params.id);
+    if (!a) return res.status(404).json({ ok: false, error: "الحساب غير موجود" });
+    db.prepare("DELETE FROM sabbak_sessions WHERE account_id=?").run(a.id);
+    db.prepare("UPDATE sabbak_requests SET account_id=NULL WHERE account_id=?").run(a.id);
+    db.prepare("UPDATE sabbak_bookings SET account_id=NULL WHERE account_id=?").run(a.id);
+    db.prepare("UPDATE sabbak_support SET account_id=NULL WHERE account_id=?").run(a.id);
+    db.prepare("DELETE FROM sabbak_accounts WHERE id=?").run(a.id);
+    res.json({ ok: true });
   });
 
   // All job requests, incl. direct ones (with the addressed plumber's name)

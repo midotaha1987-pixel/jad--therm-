@@ -286,13 +286,17 @@ check("GET /api/coupons responds (200 or auth-gated 401, not 404/500)",
 // معزولة», certificate SBK-1001, rated 5 stars). Booking 2 = syana done (E2).
 const TINY_PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 const todayUTC = new Date().toISOString().slice(0, 10);
-const badPhase = await req("POST", "/api/sabbak/work-photos", null, { plumber_id: 2, job_title: "اختبار", photo_data: TINY_PNG, phase: "wrong" });
+// Work-photo upload is gated since the accounts build (2026-12-09): the
+// admin demo (Rony as Reda) or a real plumber account — never anonymous.
+const noTokWp = await req("POST", "/api/sabbak/work-photos", null, { plumber_id: 2, job_title: "اختبار", photo_data: TINY_PNG, phase: "after" });
+check("work-photo without login → 401 (gated 2026-12-09)", noTokWp.status === 401, `status=${noTokWp.status}`);
+const badPhase = await req("POST", "/api/sabbak/work-photos", adminTok, { plumber_id: 2, job_title: "اختبار", photo_data: TINY_PNG, phase: "wrong" });
 check("work-photo invalid phase → 400", badPhase.status === 400, `status=${badPhase.status}`);
-const badBk = await req("POST", "/api/sabbak/work-photos", null, { plumber_id: 2, job_title: "اختبار", photo_data: TINY_PNG, phase: "before", booking_id: 999999 });
+const badBk = await req("POST", "/api/sabbak/work-photos", adminTok, { plumber_id: 2, job_title: "اختبار", photo_data: TINY_PNG, phase: "before", booking_id: 999999 });
 check("work-photo unknown booking → 400", badBk.status === 400, `status=${badBk.status}`);
-const wpB = await req("POST", "/api/sabbak/work-photos", null, { plumber_id: 2, job_title: "تأسيس شقة — قبل الشغل", photo_data: TINY_PNG, phase: "before", booking_id: choose.booking_id });
+const wpB = await req("POST", "/api/sabbak/work-photos", adminTok, { plumber_id: 2, job_title: "تأسيس شقة — قبل الشغل", photo_data: TINY_PNG, phase: "before", booking_id: choose.booking_id });
 check("work-photo before for booking 1 → ok", wpB.status === 200 && wpB.ok && wpB.id, `status=${wpB.status}`);
-const wpA = await req("POST", "/api/sabbak/work-photos", null, { plumber_id: 2, job_title: "تأسيس شقة — بعد الشغل", photo_data: TINY_PNG, phase: "after", booking_id: choose.booking_id });
+const wpA = await req("POST", "/api/sabbak/work-photos", adminTok, { plumber_id: 2, job_title: "تأسيس شقة — بعد الشغل", photo_data: TINY_PNG, phase: "after", booking_id: choose.booking_id });
 check("work-photo after for booking 1 → ok", wpA.status === 200 && wpA.ok && wpA.id, `status=${wpA.status}`);
 const apB = await req("POST", `/api/sabbak/admin/work-photos/${wpB.id}/status`, adminTok, { status: "approved" });
 check("admin approves before photo → ok", apB.status === 200 && apB.ok, `status=${apB.status}`);
@@ -527,6 +531,238 @@ check("roster: id 16 is «طارق حلاوة سباك» (migration/seed)",
   roster16?.name === "طارق حلاوة سباك", `got ${roster16?.name}`);
 check("roster: no «حالوة» anywhere",
   !JSON.stringify(roster.plumbers || []).includes("حالوة"));
+
+// ---- O. Accounts (Rony 2026-12-09 10:23 «وابنى الحسابات») ----
+// Phone is the identity key (last 9 digits); passwords scrypt-hashed
+// with a per-account salt; hashes/salts never leave the server.
+// A customer account owns «طلباتي»; a plumber account is a CLAIM on a
+// roster profile (phone must match the roster phone).
+const CUST1_PHONE = "01010000001";
+const CUST2_PHONE = "01010000002";
+const regBadPw = await req("POST", "/api/sabbak/auth/register", null, { name: "عميل حساب", phone: CUST1_PHONE, password: "123" });
+check("register short password → 400", regBadPw.status === 400, `status=${regBadPw.status}`);
+const regBadPhone = await req("POST", "/api/sabbak/auth/register", null, { name: "عميل حساب", phone: "123", password: "secret1" });
+check("register bad phone → 400", regBadPhone.status === 400, `status=${regBadPhone.status}`);
+// Register WITH the anonymous tokens from sections E/F: rq1 (request),
+// choose.booking_token (booking 1), leak.token (support thread) → all 3 link.
+const reg = await req("POST", "/api/sabbak/auth/register", null, {
+  name: "عميل حساب", phone: CUST1_PHONE, password: "secret1",
+  tokens: { requests: [rq1.token], bookings: [choose.booking_token], support: [leak.token] },
+});
+check("register customer → 200 + token + 3 old rows linked",
+  reg.status === 200 && reg.ok && reg.token && reg.linked === 3, `status=${reg.status} linked=${reg.linked}`);
+const custTok = reg.token || "";
+check("register returns masked phone, no password_hash/salt in body",
+  reg.account?.phone_masked === "010••••••01" && !reg.raw.includes("password_hash") && !reg.raw.includes('"salt"'),
+  `got ${reg.account?.phone_masked}`);
+const dup = await req("POST", "/api/sabbak/auth/register", null, { name: "عميل تاني", phone: CUST1_PHONE, password: "secret2" });
+check("register duplicate phone → 400", dup.status === 400, `status=${dup.status}`);
+const badLogin = await req("POST", "/api/sabbak/auth/login", null, { phone: CUST1_PHONE, password: "غلط" });
+check("login wrong password → 401", badLogin.status === 401, `status=${badLogin.status}`);
+const login = await req("POST", "/api/sabbak/auth/login", null, { phone: CUST1_PHONE, password: "secret1", role: "customer" });
+check("login right password → token", login.status === 200 && login.ok && login.token, `status=${login.status}`);
+const me = await req("GET", "/api/sabbak/auth/me", login.token);
+check("me → customer account, no hash/salt",
+  me.status === 200 && me.account?.role === "customer" && me.account?.name === "عميل حساب" && !me.raw.includes("password_hash"),
+  `got ${JSON.stringify(me.account)}`);
+const meNoTok = await req("GET", "/api/sabbak/auth/me");
+check("me without token → 401", meNoTok.status === 401, `status=${meNoTok.status}`);
+const myReq = await req("GET", "/api/sabbak/me/requests", login.token);
+check("me/requests shows the linked request with its 2 offers",
+  myReq.status === 200 && myReq.requests?.some((r) => r.id === rq1.id && r.offers?.length === 2),
+  `got ${JSON.stringify(myReq.requests?.map((r) => [r.id, r.offers?.length]))}`);
+const myBk = await req("GET", "/api/sabbak/me/bookings", login.token);
+check("me/bookings shows the linked booking + certificate SBK-1001",
+  myBk.status === 200 && myBk.bookings?.some((b) => b.id === choose.booking_id && b.certificate?.certificate_no === "SBK-1001"),
+  `got ${JSON.stringify(myBk.bookings?.map((b) => [b.id, b.certificate?.certificate_no]))}`);
+// Anonymous booking links on later registration with the same phone's tokens.
+const bkAnon = await req("POST", "/api/sabbak/bookings", null, { plumber_id: 2, customer_name: "عميل تاني", job_type: "syana", area: "المحلة الكبرى" });
+check("anonymous booking created", bkAnon.status === 200 && bkAnon.ok && bkAnon.id, `status=${bkAnon.status}`);
+const reg2 = await req("POST", "/api/sabbak/auth/register", null, { name: "عميل تاني", phone: CUST2_PHONE, password: "secret2", tokens: { bookings: [bkAnon.token] } });
+check("second customer registers + links the anonymous booking",
+  reg2.status === 200 && reg2.ok && reg2.linked === 1, `status=${reg2.status} linked=${reg2.linked}`);
+const myBk2 = await req("GET", "/api/sabbak/me/bookings", reg2.token);
+check("second customer sees the linked booking",
+  myBk2.status === 200 && myBk2.bookings?.some((b) => b.id === bkAnon.id));
+const myReq2 = await req("GET", "/api/sabbak/me/requests", reg2.token);
+check("second customer sees no requests (isolation)",
+  myReq2.status === 200 && myReq2.requests?.length === 0, `got ${myReq2.requests?.length}`);
+// Plumber claim: phone must match the roster phone.
+const redaPhone = seed.plumbers.find((p) => p.id === 2).phone;
+const mahPhone = seed.plumbers.find((p) => p.id === 5).phone;
+const claimBad = await req("POST", "/api/sabbak/auth/plumber-claim", null, { phone: "01019999999", password: "secret1" });
+check("claim with non-roster phone → 404", claimBad.status === 404, `status=${claimBad.status}`);
+const claimShort = await req("POST", "/api/sabbak/auth/plumber-claim", null, { phone: redaPhone, password: "123" });
+check("claim short password → 400", claimShort.status === 400, `status=${claimShort.status}`);
+const claim = await req("POST", "/api/sabbak/auth/plumber-claim", null, { phone: redaPhone, password: "redapass1" });
+check("claim Reda with roster phone → 200, plumber_id 2, roster name",
+  claim.status === 200 && claim.ok && claim.account?.plumber_id === 2 && claim.account?.name === "رضا رمضان",
+  `got ${JSON.stringify(claim.account)}`);
+const redaTok = claim.token || "";
+const claimDup = await req("POST", "/api/sabbak/auth/plumber-claim", null, { phone: redaPhone, password: "otherpass" });
+check("claim Reda twice → 400", claimDup.status === 400, `status=${claimDup.status}`);
+const plLoginBad = await req("POST", "/api/sabbak/auth/login", null, { phone: redaPhone, password: "غلط", role: "plumber" });
+check("plumber login wrong password → 401", plLoginBad.status === 401, `status=${plLoginBad.status}`);
+const plLogin = await req("POST", "/api/sabbak/auth/login", null, { phone: redaPhone, password: "redapass1", role: "plumber" });
+check("plumber login → token", plLogin.status === 200 && plLogin.ok && plLogin.token, `status=${plLogin.status}`);
+// Fresh direct request to Reda so the inbox-isolation check has a live target.
+const drReda2 = await req("POST", "/api/sabbak/requests", null, {
+  customer_name: "عميل مباشر", job_type: "syana", description: "حنفية بتنقط", direct_plumber_id: 2,
+});
+check("fresh direct request to Reda → 200", drReda2.status === 200 && drReda2.ok, `status=${drReda2.status}`);
+const plMe = await req("GET", "/api/sabbak/plumber/me", plLogin.token);
+check("plumber/me → Reda; inbox has fresh direct + general open; hides direct-to-Mahmoud/Mohsen",
+  plMe.status === 200 && plMe.plumber?.name === "رضا رمضان"
+    && plMe.open_requests?.some((r) => r.id === drReda2.id)
+    && plMe.open_requests?.some((r) => r.id === rqS.id)
+    && !plMe.open_requests?.some((r) => r.id === drMah.id)
+    && !plMe.open_requests?.some((r) => r.id === drMoh.id),
+  `inbox=${JSON.stringify(plMe.open_requests?.map((r) => r.id))}`);
+check("plumber/me bookings + offers are Reda's own",
+  plMe.bookings?.some((b) => b.id === choose.booking_id) && plMe.bookings?.some((b) => b.id === chooseDr.booking_id)
+    && plMe.my_offers?.some((o) => o.id === offer.id) && plMe.my_offers?.some((o) => o.id === offDr.id),
+  `bookings=${JSON.stringify(plMe.bookings?.map((b) => b.id))} offers=${JSON.stringify(plMe.my_offers?.map((o) => o.id))}`);
+check("plumber/me jad_points is a number or null (never crashes)",
+  plMe.jad_points === null || typeof plMe.jad_points === "number", `got ${plMe.jad_points}`);
+check("plumber/me body: no جاد / Rony / wa.me / full phone",
+  !hasJad(plMe.raw) && !hasRony(plMe.raw) && !hasWa(plMe.raw) && !fullPhoneRe.test(plMe.raw));
+const plMeNoTok = await req("GET", "/api/sabbak/plumber/me");
+check("plumber/me without token → 401", plMeNoTok.status === 401, `status=${plMeNoTok.status}`);
+const plMeCust = await req("GET", "/api/sabbak/plumber/me", custTok);
+check("plumber/me with a customer token → 403", plMeCust.status === 403, `status=${plMeCust.status}`);
+// Plumber offers via his own account (no admin token).
+const rqNew = await req("POST", "/api/sabbak/requests", custTok, { customer_name: "عميل حساب", job_type: "syana", description: "حنفية بتنقط تاني" });
+check("request created with account token → 200", rqNew.status === 200 && rqNew.ok, `status=${rqNew.status}`);
+const myReqNew = await req("GET", "/api/sabbak/me/requests", custTok);
+check("new request auto-linked to the account",
+  myReqNew.requests?.some((r) => r.id === rqNew.id), `got ${JSON.stringify(myReqNew.requests?.map((r) => r.id))}`);
+const offNoTok = await req("POST", "/api/sabbak/offers", null, { request_id: rqNew.id, plumber_id: 2, message: "أجي", price: 1000 });
+check("offer without login → 401", offNoTok.status === 401, `status=${offNoTok.status}`);
+const offNoPrice = await req("POST", "/api/sabbak/offers", redaTok, { request_id: rqNew.id, message: "أجي" });
+check("plumber offer without price → 400", offNoPrice.status === 400, `status=${offNoPrice.status}`);
+const offReda = await req("POST", "/api/sabbak/offers", redaTok, { request_id: rqNew.id, message: "أجي أعاين", price: 2000, duration_days: 1, material: "جلدة حنفية" });
+check("Reda offers via account → 200", offReda.status === 200 && offReda.ok && offReda.id, `status=${offReda.status}`);
+const offWrongDirect = await req("POST", "/api/sabbak/offers", redaTok, { request_id: drMah.id, message: "أجي", price: 1000 });
+check("Reda offers on direct-to-Mahmoud request → 403", offWrongDirect.status === 403, `status=${offWrongDirect.status}`);
+const claimMah = await req("POST", "/api/sabbak/auth/plumber-claim", null, { phone: mahPhone, password: "mahpass1" });
+check("claim Mahmoud → 200, plumber_id 5",
+  claimMah.status === 200 && claimMah.ok && claimMah.account?.plumber_id === 5, `got ${JSON.stringify(claimMah.account)}`);
+const mahTok = claimMah.token || "";
+const offMah2 = await req("POST", "/api/sabbak/offers", mahTok, { request_id: rqNew.id, message: "أجي أنا", price: 1500 });
+check("Mahmoud offers via account → 200", offMah2.status === 200 && offMah2.ok && offMah2.id, `status=${offMah2.status}`);
+const qNew = await req("POST", `/api/sabbak/offers/${offReda.id}/questions`, custTok, { question: "هتيجي إمتى؟" });
+check("question on Reda's new offer → ok", qNew.status === 200 && qNew.ok && qNew.id, `status=${qNew.status}`);
+const ansMe = await req("POST", `/api/sabbak/offers/${offReda.id}/answer`, redaTok, { question_id: qNew.id, answer: "بكرة الصبح" });
+check("Reda answers via account → ok", ansMe.status === 200 && ansMe.ok, `status=${ansMe.status}`);
+const ansWrong = await req("POST", `/api/sabbak/offers/${offReda.id}/answer`, mahTok, { question_id: qNew.id, answer: "أنا" });
+check("Mahmoud answers Reda's offer question → 404", ansWrong.status === 404, `status=${ansWrong.status}`);
+// Customer chooses Reda's offer BY ACCOUNT (no access token passed).
+const chooseAcct = await req("POST", `/api/sabbak/requests/${rqNew.id}/choose`, custTok, { offer_id: offReda.id });
+check("choose by account (no token) → booking created",
+  chooseAcct.status === 200 && chooseAcct.ok && chooseAcct.booking_id, `status=${chooseAcct.status}`);
+const doneWrong = await req("POST", `/api/sabbak/bookings/${chooseAcct.booking_id}/status`, mahTok, { status: "done", rating_confirmed: true });
+check("Mahmoud marks Reda's booking done → 403", doneWrong.status === 403, `status=${doneWrong.status}`);
+const doneMe = await req("POST", `/api/sabbak/bookings/${chooseAcct.booking_id}/status`, redaTok, { status: "done", rating_confirmed: true });
+check("Reda marks own booking done → ok, no certificate (syana)",
+  doneMe.status === 200 && doneMe.ok && !doneMe.certificate, `got ${JSON.stringify(doneMe.certificate)}`);
+const rateAcct = await req("POST", `/api/sabbak/bookings/${chooseAcct.booking_id}/rate`, custTok, { stars: 4, comment: "شغل كويس" });
+check("rate by account (no token) → ok", rateAcct.status === 200 && rateAcct.ok, `status=${rateAcct.status}`);
+// Admin accounts: list (masked, no secrets) + disable/enable + delete.
+const admAccts = await req("GET", "/api/sabbak/admin/accounts", adminTok);
+check("admin accounts = 4 (2 customers + Reda + Mahmoud), masked phones, no hash/salt",
+  admAccts.status === 200 && admAccts.accounts?.length === 4
+    && admAccts.accounts?.every((a) => a.phone_masked && a.phone === undefined)
+    && !admAccts.raw.includes("password_hash") && !admAccts.raw.includes('"salt"'),
+  `got ${JSON.stringify(admAccts.accounts?.map((a) => [a.role, a.name]))}`);
+const noTokAccts = await req("GET", "/api/sabbak/admin/accounts");
+check("admin accounts without token → 401", noTokAccts.status === 401, `status=${noTokAccts.status}`);
+const dis2 = await req("POST", `/api/sabbak/admin/accounts/${reg2.account.id}/status`, adminTok, { status: "disabled" });
+check("admin disables customer 2 → ok", dis2.status === 200 && dis2.ok, `status=${dis2.status}`);
+const meDisabled = await req("GET", "/api/sabbak/auth/me", reg2.token);
+check("disabled account token → 401", meDisabled.status === 401, `status=${meDisabled.status}`);
+const en2 = await req("POST", `/api/sabbak/admin/accounts/${reg2.account.id}/status`, adminTok, { status: "active" });
+check("admin re-enables customer 2 → ok", en2.status === 200 && en2.ok, `status=${en2.status}`);
+const login2Again = await req("POST", "/api/sabbak/auth/login", null, { phone: CUST2_PHONE, password: "secret2", role: "customer" });
+check("re-enabled customer can log in again", login2Again.status === 200 && login2Again.ok, `status=${login2Again.status}`);
+const delTest = await req("POST", "/api/sabbak/auth/register", null, { name: "عميل للحذف", phone: "01010000003", password: "secret3" });
+check("temp account for delete test → 200", delTest.status === 200 && delTest.ok && delTest.account?.id, `status=${delTest.status}`);
+const del = await req("DELETE", `/api/sabbak/admin/accounts/${delTest.account.id}`, adminTok);
+check("admin deletes account → ok", del.status === 200 && del.ok, `status=${del.status}`);
+const meDeleted = await req("GET", "/api/sabbak/auth/me", delTest.token);
+check("deleted account token → 401", meDeleted.status === 401, `status=${meDeleted.status}`);
+const logout = await req("POST", "/api/sabbak/auth/logout", custTok);
+check("logout → ok", logout.status === 200 && logout.ok, `status=${logout.status}`);
+const meLoggedOut = await req("GET", "/api/sabbak/auth/me", custTok);
+check("logged-out token → 401", meLoggedOut.status === 401, `status=${meLoggedOut.status}`);
+
+// ---- P. Notifications (Rony 2026-12-09 10:23 «اعمل اشعارات اعرف منها المطلوب») ----
+// In-app only — no phone push in this build. Admin gets every event;
+// a plumber gets only events scoped to his plumber_id (and only once he
+// has an account — events from before his claim are not retro-fitted).
+const apNew = await req("POST", "/api/sabbak/apply", null, { name: "سباك جديد اختبار", phone: "01019998888", area: "المحلة الكبرى", specialties: "تأسيس" });
+check("apply (notification trigger) → ok", apNew.status === 200 && apNew.ok && apNew.id, `status=${apNew.status}`);
+// A plain escalated question (no FAQ match, not a leak) → 'support' type.
+const escQ = await req("POST", "/api/sabbak/support", null, { question: "عندي سؤال عن مواعيد الشغل في رمضان" });
+check("unmatched support question → escalated (support notification)",
+  escQ.status === 200 && escQ.escalated === true, `escalated=${escQ.escalated}`);
+const admNtf = await req("GET", "/api/sabbak/admin/notifications", adminTok);
+check("admin notifications → 200 + unread > 0",
+  admNtf.status === 200 && admNtf.ok && admNtf.unread > 0 && admNtf.notifications?.length > 0,
+  `status=${admNtf.status} unread=${admNtf.unread} count=${admNtf.notifications?.length}`);
+const ntfTypes = new Set((admNtf.notifications || []).map((n) => n.type));
+for (const t of ["request", "direct_request", "offer", "offer_chosen", "job_done", "support", "leak", "application", "work_photo"]) {
+  check(`admin notifications include type '${t}'`, ntfTypes.has(t), `got ${JSON.stringify([...ntfTypes])}`);
+}
+check("admin notifications newest first (ids descending)",
+  (admNtf.notifications || []).every((n, i, a) => i === 0 || n.id <= a[i - 1].id));
+check("admin notification rows carry type/title/body/ref",
+  (admNtf.notifications || []).every((n) => n.type && n.title && n.body && (n.ref_kind === null || typeof n.ref_kind === "string")));
+const unreadBefore = admNtf.unread;
+const firstNtfId = admNtf.notifications[0].id;
+const markOne = await req("POST", `/api/sabbak/admin/notifications/${firstNtfId}/read`, adminTok);
+check("mark one notification read → ok", markOne.status === 200 && markOne.ok, `status=${markOne.status}`);
+const admNtf2 = await req("GET", "/api/sabbak/admin/notifications", adminTok);
+check("unread drops by 1 after mark-read",
+  admNtf2.unread === unreadBefore - 1, `was ${unreadBefore} now ${admNtf2.unread}`);
+const readAll = await req("POST", "/api/sabbak/admin/notifications/read-all", adminTok);
+check("mark all read → ok", readAll.status === 200 && readAll.ok, `status=${readAll.status}`);
+const admNtf3 = await req("GET", "/api/sabbak/admin/notifications", adminTok);
+check("unread is 0 after read-all", admNtf3.unread === 0, `got ${admNtf3.unread}`);
+const noTokNtf = await req("GET", "/api/sabbak/admin/notifications");
+check("admin notifications without token → 401", noTokNtf.status === 401, `status=${noTokNtf.status}`);
+// Plumber-scoped notifications: Reda has direct_request + offer_chosen +
+// question; Mahmoud (claimed after his direct request) has none of Reda's.
+const redaNtf = await req("GET", "/api/sabbak/plumber/notifications", redaTok);
+const redaTypes = new Set((redaNtf.notifications || []).map((n) => n.type));
+check("Reda notifications include direct_request + offer_chosen + question",
+  redaTypes.has("direct_request") && redaTypes.has("offer_chosen") && redaTypes.has("question"),
+  `got ${JSON.stringify([...redaTypes])}`);
+check("Reda notifications are all scoped to plumber 2, no admin-only types",
+  (redaNtf.notifications || []).every((n) => n.plumber_id === 2)
+    && !redaTypes.has("job_done") && !redaTypes.has("work_photo") && !redaTypes.has("application"),
+  `got ${JSON.stringify((redaNtf.notifications || []).map((n) => [n.type, n.plumber_id]))}`);
+check("Reda unread equals his notification count",
+  redaNtf.unread === (redaNtf.notifications || []).length, `unread=${redaNtf.unread} count=${redaNtf.notifications?.length}`);
+const mahNtf = await req("GET", "/api/sabbak/plumber/notifications", mahTok);
+check("Mahmoud notifications: empty (his direct request predates his claim)",
+  mahNtf.status === 200 && mahNtf.unread === 0 && (mahNtf.notifications || []).length === 0,
+  `got unread=${mahNtf.unread} count=${mahNtf.notifications?.length}`);
+const noTokPlNtf = await req("GET", "/api/sabbak/plumber/notifications");
+check("plumber notifications without token → 401", noTokPlNtf.status === 401, `status=${noTokPlNtf.status}`);
+const redaFirstId = redaNtf.notifications[0].id;
+const markPl = await req("POST", `/api/sabbak/plumber/notifications/${redaFirstId}/read`, redaTok);
+check("plumber mark-read → ok", markPl.status === 200 && markPl.ok, `status=${markPl.status}`);
+const redaNtf2 = await req("GET", "/api/sabbak/plumber/notifications", redaTok);
+check("plumber unread drops by 1 after mark-read",
+  redaNtf2.unread === redaNtf.unread - 1, `was ${redaNtf.unread} now ${redaNtf2.unread}`);
+// Client carries the new surfaces (account view, plumber workspace,
+// admin bell + notification/account cards, 60s poll).
+check("sabbak.js: account view + plumber workspace + admin bell + 60s poll",
+  jsText2.includes("vAccount") && jsText2.includes("plumberme") && jsText2.includes("bellCount")
+  && jsText2.includes("admNtf") && jsText2.includes("admAccts") && jsText2.includes("ADMIN_POLL")
+  && jsText2.includes("60000") && jsText2.includes("plumber-claim") && jsText2.includes("/api/sabbak/me/requests"));
+check("sabbak.html: «حسابي» nav button present",
+  htmlText.includes('data-nav="account"') && htmlText.includes("حسابي"));
 
 console.log(`\nRESULT: ${passed} passed, ${failed} failed`);
 if (fails.length) console.log("FAILED:", fails.join(" | "));
