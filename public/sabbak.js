@@ -158,16 +158,25 @@ async function getPlumbers() {
 }
 
 /* ---------------- rotating «سباك معتمد» showcase (Rony 2026-12-09) --------
-   Ad-style hero carousel on home: one approved plumber per slide, fades
+   Ad-style hero carousel on home: the 10 Jad-core founders in Rony's two
+   groups — group A (6: Mahmoud, Reda, Ahmed, Mohsen, Tarek, Abdullah)
+   shows for 2 minutes, then group B (the other 4: El-Saeed, Aqr, Hommos,
+   Shar) for 2 minutes, alternating forever. One slide per founder, fades
    every 5s, pauses while the customer touches/swipes it, dots + arrows +
    swipe. Tap the photo → his profile. «اطلب السباك ده» → direct request
    to THAT plumber (the 37267f3 flow — his file grows). The first slide of
-   the day rotates (day-of-year % count) so nobody is pinned first forever.
-   Zero approved plumbers → no carousel at all (no empty box, no text). */
+   the day rotates (day-of-year % group size) so nobody is pinned first.
+   Zero founders visible → no carousel at all (no empty box, no text). */
 let FEATURED = null;
 let FEAT_TIMER = null;
+let FEAT_GROUP_TIMER = null;
 let FEAT_IDX = 0;
+let FEAT_GROUP = "A";
+const FEAT_SLIDE_MS = 5000;
+const FEAT_GROUP_MS = 120000; // 2 minutes per group (Rony 2026-12-09 09:43)
 function stopFeatTimer() { if (FEAT_TIMER) { clearInterval(FEAT_TIMER); FEAT_TIMER = null; } }
+function stopFeatGroupTimer() { if (FEAT_GROUP_TIMER) { clearInterval(FEAT_GROUP_TIMER); FEAT_GROUP_TIMER = null; } }
+function stopFeatTimers() { stopFeatTimer(); stopFeatGroupTimer(); }
 async function getFeatured() {
   if (!FEATURED) {
     try { const j = await api("GET", "/api/sabbak/featured"); FEATURED = j.featured || []; }
@@ -175,6 +184,7 @@ async function getFeatured() {
   }
   return FEATURED;
 }
+function featGroupSlides() { return (FEATURED || []).filter((f) => f.group === FEAT_GROUP); }
 function featSlide(f, i) {
   const avg = f.rating_avg != null ? Math.round(f.rating_avg) : 0;
   const stars = f.rating_count > 0 ? "★".repeat(avg) + "☆".repeat(5 - avg) : "☆☆☆☆☆";
@@ -202,27 +212,63 @@ function featShow(i) {
 function featRestart() {
   stopFeatTimer();
   if (!document.getElementById("featBox") || document.hidden) return;
-  FEAT_TIMER = setInterval(() => featShow(FEAT_IDX + 1), 5000);
+  FEAT_TIMER = setInterval(() => featShow(FEAT_IDX + 1), FEAT_SLIDE_MS);
+}
+function featStartGroupTimer() {
+  stopFeatGroupTimer();
+  if (!document.getElementById("featBox") || document.hidden) return;
+  FEAT_GROUP_TIMER = setInterval(featSwitchGroup, FEAT_GROUP_MS);
 }
 function featStart() {
-  stopFeatTimer();
+  stopFeatTimer(); stopFeatGroupTimer();
   if (!document.getElementById("featBox")) return;
   const n = document.querySelectorAll("#featView .feat-slide").length;
   if (!n) return;
   FEAT_IDX = Math.floor(Date.now() / 86400000) % n;
   featShow(FEAT_IDX);
-  FEAT_TIMER = setInterval(() => featShow(FEAT_IDX + 1), 5000);
+  featRestart();
+  featStartGroupTimer();
+}
+// Group switch: 2 minutes of A, then 2 minutes of B, alternating forever.
+// Rebuilds the slides + dots for the new group (same wiring, same fade).
+function featSwitchGroup() {
+  FEAT_GROUP = FEAT_GROUP === "A" ? "B" : "A";
+  featRender();
+}
+function featWireSlides() {
+  document.querySelectorAll("#featDots .feat-dot").forEach((d) => (d.onclick = () => { featShow(Number(d.dataset.i)); featRestart(); }));
+  document.querySelectorAll(".feat-media").forEach((m) => (m.onclick = () => show("profile", Number(m.dataset.id))));
+  document.querySelectorAll(".feat-order").forEach((b) => (b.onclick = () => featOrder(Number(b.dataset.id), b.dataset.name)));
+}
+function featRender() {
+  const box = document.getElementById("featBox");
+  if (!box) return;
+  let slides = featGroupSlides();
+  if (!slides.length) {
+    // This group emptied (a founder was hidden) — try the other group;
+    // if both are empty, drop the carousel entirely (no empty box).
+    FEAT_GROUP = FEAT_GROUP === "A" ? "B" : "A";
+    slides = featGroupSlides();
+    if (!slides.length) { box.remove(); stopFeatTimers(); return; }
+  }
+  document.getElementById("featView").innerHTML = slides.map((f, i) => featSlide(f, i)).join("");
+  document.getElementById("featDots").innerHTML = slides.map((f, i) => `<button type="button" class="feat-dot${i === 0 ? " on" : ""}" data-i="${i}" aria-label="السباك ${i + 1} من ${slides.length}"></button>`).join("");
+  featWireSlides();
+  FEAT_IDX = 0;
+  featShow(0);
+  featRestart();
+  featStartGroupTimer();
 }
 function featOrder(id, name) { DIRECT_JOB = { id, name }; goRequest(); }
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) stopFeatTimer();
-  else if (document.getElementById("featBox")) featRestart();
+  if (document.hidden) stopFeatTimers();
+  else if (document.getElementById("featBox")) { featRestart(); featStartGroupTimer(); }
 });
 
 /* ---------------- views ---------------- */
 async function show(view, arg) {
   VIEW = view;
-  stopFeatTimer(); // the home carousel rotates only while home is on screen
+  stopFeatTimers(); // the home carousel rotates only while home is on screen
   setNav(view);
   window.scrollTo(0, 0);
   try {
@@ -253,17 +299,22 @@ async function vHome() {
   // Any other way into home is a general request to all 20 plumbers.
   let directPlumber = SCROLL_TO_REQ ? PENDING_DIRECT : null;
   PENDING_DIRECT = null;
-  // Rotating «سباك معتمد» showcase — one approved plumber per slide, ad-style.
-  // Zero approved plumbers → nothing renders (no empty box, no pending text).
-  const featHtml = featured.length ? `
+  // Rotating «سباك معتمد» showcase — the 10 founders in Rony's two groups.
+  // Group A renders first (or B if A is empty); after 2 minutes the
+  // carousel switches groups, then back, alternating. Zero founders
+  // visible → nothing renders (no empty box, no pending text).
+  const featFirst = featured.filter((f) => f.group === "A");
+  const featStart = featFirst.length ? featFirst : featured.filter((f) => f.group === "B");
+  FEAT_GROUP = featFirst.length ? "A" : "B";
+  const featHtml = featStart.length ? `
   <div class="feat" id="featBox" role="region" aria-label="سباكين معتمدين">
     <div class="feat-viewport" id="featView">
-      ${featured.map((f, i) => featSlide(f, i)).join("")}
+      ${featStart.map((f, i) => featSlide(f, i)).join("")}
     </div>
     <button class="feat-arrow prev" type="button" id="featPrev" aria-label="السباك اللي قبله">›</button>
     <button class="feat-arrow next" type="button" id="featNext" aria-label="السباك اللي بعده">‹</button>
     <div class="feat-dots" id="featDots">
-      ${featured.map((f, i) => `<button type="button" class="feat-dot${i === 0 ? " on" : ""}" data-i="${i}" aria-label="السباك ${i + 1} من ${featured.length}"></button>`).join("")}
+      ${featStart.map((f, i) => `<button type="button" class="feat-dot${i === 0 ? " on" : ""}" data-i="${i}" aria-label="السباك ${i + 1} من ${featStart.length}"></button>`).join("")}
     </div>
   </div>` : "";
   $("#app").innerHTML = `
@@ -376,23 +427,24 @@ async function vHome() {
   </div>`;
 
   // --- featured carousel wiring (arrows, dots, swipe, pause on touch) ---
+  // Arrows + swipe live on elements that survive group re-renders; the
+  // dots/media/order buttons are rebuilt per group by featRender, so they
+  // are (re)bound by featWireSlides().
   if (featured.length) {
     $("#featNext").onclick = () => { featShow(FEAT_IDX + 1); featRestart(); };
     $("#featPrev").onclick = () => { featShow(FEAT_IDX - 1); featRestart(); };
-    document.querySelectorAll("#featDots .feat-dot").forEach((d) => (d.onclick = () => { featShow(Number(d.dataset.i)); featRestart(); }));
-    document.querySelectorAll(".feat-media").forEach((m) => (m.onclick = () => show("profile", Number(m.dataset.id))));
-    document.querySelectorAll(".feat-order").forEach((b) => (b.onclick = () => featOrder(Number(b.dataset.id), b.dataset.name)));
+    featWireSlides();
     const view = $("#featView");
     let sx = 0, sy = 0;
     view.addEventListener("touchstart", (e) => {
       sx = e.touches[0].clientX; sy = e.touches[0].clientY;
-      stopFeatTimer(); // pause while the customer touches/swipes it
+      stopFeatTimers(); // pause slide + group clocks while the customer touches/swipes it
     }, { passive: true });
     view.addEventListener("touchend", (e) => {
       const dx = e.changedTouches[0].clientX - sx;
       const dy = e.changedTouches[0].clientY - sy;
       if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) featShow(FEAT_IDX + (dx < 0 ? 1 : -1)); // swipe left = next (RTL)
-      featRestart();
+      featRestart(); featStartGroupTimer();
     }, { passive: true });
     featStart();
   }

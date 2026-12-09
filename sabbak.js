@@ -199,6 +199,16 @@ function initSabbak(app, db, deps) {
     }
   } catch (e) { console.error("[sabbak] seed failed:", e.message); }
 
+  // Migration (2026-12-09): founder name fix + founders grandfathered
+  // as «سباك معتمد». Rony: «طارق حلاوة مش طارق حالوة» — id 16 was seeded
+  // with the wrong spelling; putting the 10 founders in the approved
+  // carousel IS the badge approval. Idempotent (WHERE clauses match only
+  // the old spelling / non-approved rows), so a second boot changes 0 rows.
+  try {
+    db.prepare("UPDATE sabbak_plumbers SET name='طارق حلاوة سباك' WHERE id=16 AND name='طارق حالوة سباك'").run();
+    db.prepare("UPDATE sabbak_plumbers SET badge='approved' WHERE id IN (5,2,33,46,16,3,23,35,44,38) AND badge != 'approved'").run();
+  } catch (e) { console.error("[sabbak] founder migration failed:", e.message); }
+
   // ---------------------------------------------------------- helpers
   // Public portfolio titles show job type + area ONLY: real customer names
   // are stripped (stored titles are untouched — admin keeps the originals).
@@ -252,7 +262,7 @@ function initSabbak(app, db, deps) {
     if (/احجز|اطلب|عايز سباك|محتاج سباك/.test(t))
       return "اطلب سباك في ٣ خطوات: اوصف اللي محتاجه، السباكين المعتمدين يبعتوا عروضهم، قارن العروض والتقييمات واختار. الطلب مجاني، والسعر بعد المعاينة.";
     if (/سباك|معتمد/.test(t))
-      return "في التطبيق 20 سباك ظاهرين في المحلة الكبرى، منهم 4 سباكين معتمدين بصور شغل حقيقية وتقييمات موثقة. السباك المعتمد بيظهر الأول، وشغله موثق بالصور.";
+      return "في التطبيق 20 سباك ظاهرين في المحلة الكبرى، منهم 11 سباك معتمد بيظهروا في العرض الدوّار على الرئيسية.";
     if (/كشف|تسريب|تنقيط/.test(t))
       return "خدمة كشف تسريب المياه: جهاز بيحدد مكان التسريب بالظبط جوّه المواسير من غير تكسير عشوائي في الأرضيات والحوائط — وبيوفر وقت ومجهود. منطقة الخدمة: المحلة الكبرى – الشعبية. لو عايز تحجز معاد، ابعت طلبك وهيتحول للمسؤول يحجز معاك.";
     return null;
@@ -322,22 +332,29 @@ function initSabbak(app, db, deps) {
     res.json({ ok: true, plumber: publicPlumber(row, true), ratings });
   });
 
-  // Featured carousel (Rony 2026-12-09): rotating «سباك معتمد» showcase on
-  // the home view — ad-style, one approved plumber per slide. ONLY
-  // badge-approved AND visible plumbers; bench/hidden and unbadged never
-  // appear. Photo plumbers first (most verified work photos), then the rest.
+  // Featured carousel (Rony 2026-12-09 09:42-09:43): the 10 Jad-core
+  // founders ONLY, in Rony's two groups — group A (first 6) shows for
+  // 2 minutes, then group B (the other 4) for 2 minutes, alternating
+  // (the client owns the timer; the server owns the order + group).
+  // Zizo keeps his approved badge but is NOT a founder, so he stays out
+  // of the carousel (he stays visible in the roster). A founder who is
+  // hidden later drops out of his group automatically (visible=1 filter).
   // No phone at all here (not even masked — the carousel needs no phone).
+  const FOUNDER_ORDER = [5, 2, 33, 46, 16, 3, 23, 35, 44, 38];
+  const FOUNDER_GROUP_A = FOUNDER_ORDER.slice(0, 6);
   app.get("/api/sabbak/featured", (req, res) => {
+    const orderSql = FOUNDER_ORDER.map((id, i) => `WHEN ${id} THEN ${i + 1}`).join(" ");
     const rows = db.prepare(`
       SELECT p.*,
         (SELECT COUNT(*) FROM sabbak_portfolio WHERE plumber_id=p.id) AS photos_count,
         (SELECT photo_path FROM sabbak_portfolio WHERE plumber_id=p.id ORDER BY sort_order LIMIT 1) AS work_photo
-      FROM sabbak_plumbers p WHERE p.visible=1 AND p.badge='approved'
-      ORDER BY photos_count DESC, p.id ASC`).all();
+      FROM sabbak_plumbers p WHERE p.visible=1 AND p.badge='approved' AND p.jad_core=1
+      ORDER BY CASE p.id ${orderSql} ELSE 99 END`).all();
     const out = rows.map((r) => {
       const agg = db.prepare("SELECT COUNT(*) c, AVG(stars) a FROM sabbak_ratings r JOIN sabbak_bookings b ON b.id=r.booking_id WHERE b.plumber_id=?").get(r.id);
       return {
         id: r.id, name: r.name, badge: r.badge, area: r.area,
+        group: FOUNDER_GROUP_A.includes(r.id) ? "A" : "B",
         rating_count: agg.c || 0,
         rating_avg: agg.a == null ? null : Math.round(agg.a * 10) / 10,
         photos_count: r.photos_count || 0,

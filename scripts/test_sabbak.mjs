@@ -3,6 +3,15 @@
 //      BASE_URL=http://localhost:3100 ADMIN_PW=<pw> node scripts/test_sabbak.mjs
 // ADMIN_PW is required (env only — never in source): the demo lock, priced
 // offers, certificates and the rating-confirm step all need the admin token.
+// Migration proof (2026-12-09): to exercise the startup migration against
+// OLD data, pre-seed the scratch DB from the OLD seed first —
+//   node /tmp/preseed-old-sabbak.mjs /tmp/sabbak-test5/jadtherm.db
+// (inserts all 51 plumbers + 53 photos with id 16 as «طارق حالوة سباك»
+// and the 8 founders badge=pending), then boot the server on it. The
+// tests then verify the corrected name + 10 approved founders. A second
+// boot + re-check of /api/sabbak/plumbers + /api/sabbak/featured proves
+// the migration is idempotent (its WHERE clauses match 0 rows twice).
+import fs from "node:fs";
 // Checks the NEW honest behavior (2026-12-09): تأسيس estimates null, offers
 // require a price, demo endpoints admin-gated, SBK certificates on تأسيس-done
 // only, rating needs the plumber confirm flag, public portfolio titles carry
@@ -406,62 +415,118 @@ check("admin restores plumber 5 visible", show5.status === 200 && show5.ok, `sta
 check("sabbak.js: direct-request UI (بتطلب + direct_plumber_id + طلب مباشر ليك)",
   jsText2.includes("بتطلب:") && jsText2.includes("direct_plumber_id") && jsText2.includes("طلب مباشر ليك"));
 
-// ---- M. Rotating «سباك معتمد» showcase (Rony 2026-12-09) ----
+// ---- M. Two-phase founder carousel (Rony 2026-12-09 09:42-09:43) ----
+// The carousel rotates ONLY the 10 Jad-core founders, in Rony's two groups:
+// A (6): [5,2,33,46,16,3] for 2 minutes, then B (4): [23,35,44,38] for
+// 2 minutes, alternating. Zizo keeps his approved badge but is NOT a
+// founder, so he stays out of the carousel.
+const FOUNDERS = [5, 2, 33, 46, 16, 3, 23, 35, 44, 38];
 const feat = await req("GET", "/api/sabbak/featured");
-check("featured → 200 + exactly the 3 approved+visible plumbers",
-  feat.status === 200 && feat.ok && feat.count === 3 && feat.featured?.length === 3,
+check("featured → 200 + exactly the 10 founders",
+  feat.status === 200 && feat.ok && feat.count === 10 && feat.featured?.length === 10,
   `status=${feat.status} count=${feat.count} ids=${JSON.stringify(feat.featured?.map((f) => f.id))}`);
 const featIds = (feat.featured || []).map((f) => f.id);
-check("featured ids are exactly [2, 48, 46] (photo plumbers first, most photos first)",
-  JSON.stringify(featIds) === JSON.stringify([2, 48, 46]), `got ${JSON.stringify(featIds)}`);
+check("featured ids are exactly Rony's order [5,2,33,46,16,3,23,35,44,38]",
+  JSON.stringify(featIds) === JSON.stringify(FOUNDERS), `got ${JSON.stringify(featIds)}`);
+check("featured groups: first 6 are A, last 4 are B",
+  JSON.stringify((feat.featured || []).map((f) => f.group)) === JSON.stringify(["A", "A", "A", "A", "A", "A", "B", "B", "B", "B"]),
+  `got ${JSON.stringify((feat.featured || []).map((f) => f.group))}`);
+check("featured: id 16 is «طارق حلاوة سباك» (name fix)",
+  feat.featured?.find((f) => f.id === 16)?.name === "طارق حلاوة سباك",
+  `got ${feat.featured?.find((f) => f.id === 16)?.name}`);
+check("featured excludes Zizo (48) — approved but not a founder",
+  !featIds.includes(48));
 check("featured excludes the bench approved plumber (Ibrahim Shehab, 47)",
   !featIds.includes(47) && !(feat.featured || []).some((f) => String(f.name).includes("شهاب")));
-check("featured excludes unbadged visible plumbers (e.g. Mahmoud 5)",
-  !featIds.includes(5));
 check("featured entries carry no phone at all (not even masked)",
   (feat.featured || []).every((f) => f.phone === undefined && f.phone_masked === undefined));
 check("featured body: no جاد / Rony / wa.me / full phone",
   !hasJad(feat.raw) && !hasRony(feat.raw) && !hasWa(feat.raw) && !fullPhoneRe.test(feat.raw));
-check("featured entries have name + badge approved + area + photos + stars shape",
+check("featured entries have name + badge approved + area + group + photos + stars shape",
   (feat.featured || []).every((f) => f.name && f.badge === "approved" && f.area
+    && (f.group === "A" || f.group === "B")
     && typeof f.photos_count === "number" && typeof f.rating_count === "number"
     && (f.rating_avg === null || typeof f.rating_avg === "number")
     && (f.work_photo === null || typeof f.work_photo === "string")));
-check("featured work photos: Reda 35+2 approved test photos, Zizo 8, Mohsen 4 — each slide has a real photo",
-  (feat.featured || []).every((f) => typeof f.work_photo === "string" && f.work_photo.startsWith("/sabbak-photos/"))
-    && feat.featured?.find((f) => f.id === 2)?.photos_count === 37 // 35 seed + 2 approved test photos from section K
-    && feat.featured?.find((f) => f.id === 48)?.photos_count === 8
-    && feat.featured?.find((f) => f.id === 46)?.photos_count === 4,
+// Work photos: only Reda (35 seed + 2 approved test photos from section K)
+// and Mohsen (4) have real photos; the other 8 founders have none and the
+// client shows an initials tile (feat-nophoto) instead of a broken image.
+check("featured work photos: Reda 37 + Mohsen 4 have real photos, other 8 have none",
+  feat.featured?.find((f) => f.id === 2)?.photos_count === 37 // 35 seed + 2 approved test photos from section K
+    && feat.featured?.find((f) => f.id === 2)?.work_photo?.startsWith("/sabbak-photos/")
+    && feat.featured?.find((f) => f.id === 46)?.photos_count === 4
+    && feat.featured?.find((f) => f.id === 46)?.work_photo?.startsWith("/sabbak-photos/")
+    && (feat.featured || []).filter((f) => ![2, 46].includes(f.id)).every((f) => f.photos_count === 0 && f.work_photo === null),
   `got ${JSON.stringify(feat.featured?.map((f) => [f.id, f.photos_count, f.work_photo]))}`);
 // A slide's «اطلب» is the direct-request flow: a direct request to the
-// featured plumber (Mohsen, 46) is accepted and hidden from open-requests.
+// featured founder (Mohsen, 46) is accepted and hidden from open-requests.
 const drMoh = await req("POST", "/api/sabbak/requests", null, {
   customer_name: "عميل مباشر", job_type: "syana", description: "حنفية بتنقط", direct_plumber_id: 46,
 });
-check("direct request to featured plumber Mohsen (46) → 200",
+check("direct request to featured founder Mohsen (46) → 200",
   drMoh.status === 200 && drMoh.ok && drMoh.direct_plumber_id === 46, `status=${drMoh.status}`);
 const open3 = await req("GET", "/api/sabbak/open-requests");
 check("direct-to-Mohsen request hidden from open-requests",
   open3.status === 200 && !open3.requests?.some((r) => r.id === drMoh.id));
-// Empty-approved case: hide all three approved plumbers → featured is an
-// empty list (client hides the carousel — no empty box, no pending text).
-for (const id of [2, 46, 48]) {
+// Hide ONE founder → he drops out of his group, order otherwise intact.
+const hide16 = await req("POST", "/api/sabbak/admin/plumbers/16/flags", adminTok, { visible: 0 });
+check("admin hides founder 16 (Tarek) — setup", hide16.status === 200 && hide16.ok, `status=${hide16.status}`);
+const feat9 = await req("GET", "/api/sabbak/featured");
+check("featured with one founder hidden → 9, order without 16",
+  feat9.status === 200 && feat9.count === 9
+    && JSON.stringify((feat9.featured || []).map((f) => f.id)) === JSON.stringify([5, 2, 33, 46, 3, 23, 35, 44, 38]),
+  `got ${JSON.stringify((feat9.featured || []).map((f) => f.id))}`);
+const show16 = await req("POST", "/api/sabbak/admin/plumbers/16/flags", adminTok, { visible: 1 });
+check("admin restores founder 16 visible", show16.status === 200 && show16.ok, `status=${show16.status}`);
+const featBack = await req("GET", "/api/sabbak/featured");
+check("featured back to 10 after restore",
+  featBack.status === 200 && featBack.count === 10 && JSON.stringify((featBack.featured || []).map((f) => f.id)) === JSON.stringify(FOUNDERS),
+  `got ${featBack.count}`);
+// Empty case: hide all 10 founders → featured is an empty list (client
+// hides the carousel — no empty box, no pending text).
+for (const id of FOUNDERS) {
   const h = await req("POST", `/api/sabbak/admin/plumbers/${id}/flags`, adminTok, { visible: 0 });
-  check(`admin hides approved plumber ${id} (empty-case setup)`, h.status === 200 && h.ok, `status=${h.status}`);
+  check(`admin hides founder ${id} (empty-case setup)`, h.status === 200 && h.ok, `status=${h.status}`);
 }
 const featEmpty = await req("GET", "/api/sabbak/featured");
-check("featured with zero approved+visible → empty list",
+check("featured with zero founders visible → empty list",
   featEmpty.status === 200 && featEmpty.ok && featEmpty.count === 0 && Array.isArray(featEmpty.featured) && featEmpty.featured.length === 0,
   `got count=${featEmpty.count}`);
-for (const id of [2, 46, 48]) {
+for (const id of FOUNDERS) {
   const s = await req("POST", `/api/sabbak/admin/plumbers/${id}/flags`, adminTok, { visible: 1 });
-  check(`admin restores approved plumber ${id} visible`, s.status === 200 && s.ok, `status=${s.status}`);
+  check(`admin restores founder ${id} visible`, s.status === 200 && s.ok, `status=${s.status}`);
 }
-const featBack = await req("GET", "/api/sabbak/featured");
-check("featured back to 3 after restore",
-  featBack.status === 200 && featBack.count === 3, `got ${featBack.count}`);
-check("sabbak.js: featured carousel (auto-rotate, dots, swipe, direct order)",
-  jsText2.includes("/api/sabbak/featured") && jsText2.includes("featShow") && jsText2.includes("feat-dot") && jsText2.includes("featOrder"));
+const featBack2 = await req("GET", "/api/sabbak/featured");
+check("featured back to 10 after full restore",
+  featBack2.status === 200 && featBack2.count === 10 && JSON.stringify((featBack2.featured || []).map((f) => f.id)) === JSON.stringify(FOUNDERS),
+  `got ${featBack2.count}`);
+check("sabbak.js: founder carousel (two groups, 2-min switch, dots, swipe, direct order)",
+  jsText2.includes("/api/sabbak/featured") && jsText2.includes("featShow") && jsText2.includes("feat-dot") && jsText2.includes("featOrder")
+  && jsText2.includes("FEAT_GROUP_MS") && jsText2.includes("120000") && jsText2.includes("featSwitchGroup") && jsText2.includes("featRender")
+  && jsText2.includes("feat-nophoto"));
+
+// ---- N. Name fix + founder badges (Rony 2026-12-09 09:42) ----
+// The seed file itself must carry the corrected name and the 10 approved
+// badges (fresh DBs seed from it). The live DB (seeded from the OLD seed)
+// is corrected by the startup migration in sabbak.js — proven live after
+// deploy, and on scratch by the pre-seeded old DB (see header).
+const seed = JSON.parse(fs.readFileSync(new URL("../data/sabbak-seed.json", import.meta.url), "utf-8"));
+const seed16 = seed.plumbers.find((p) => p.id === 16);
+check("seed: id 16 is «طارق حلاوة سباك»",
+  seed16?.name === "طارق حلاوة سباك", `got ${seed16?.name}`);
+check("seed: no «حالوة» anywhere",
+  !JSON.stringify(seed).includes("حالوة"));
+check("seed: all 10 founders badge approved",
+  FOUNDERS.every((id) => seed.plumbers.find((p) => p.id === id)?.badge === "approved"),
+  `got ${JSON.stringify(FOUNDERS.map((id) => [id, seed.plumbers.find((p) => p.id === id)?.badge]))}`);
+// The roster (live API) must show the corrected name — on a scratch DB
+// seeded from the corrected seed this is trivial; on the pre-seeded old
+// DB (and on the live DB) it proves the startup migration ran.
+const roster16 = (roster.plumbers || []).find((p) => p.id === 16);
+check("roster: id 16 is «طارق حلاوة سباك» (migration/seed)",
+  roster16?.name === "طارق حلاوة سباك", `got ${roster16?.name}`);
+check("roster: no «حالوة» anywhere",
+  !JSON.stringify(roster.plumbers || []).includes("حالوة"));
 
 console.log(`\nRESULT: ${passed} passed, ${failed} failed`);
 if (fails.length) console.log("FAILED:", fails.join(" | "));
