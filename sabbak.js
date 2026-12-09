@@ -472,6 +472,23 @@ function initSabbak(app, db, deps) {
     db.prepare("INSERT INTO sabbak_admin_sessions (token,expires_at) VALUES (?,datetime('now','+12 hours'))").run(token);
     res.json({ ok: true, token });
   });
+  // TEMPORARY one-time cleanup (Instinct live-test rows, 2026-12-09) — DELETE THIS
+  // ENDPOINT after one use. Admin-gated. Deletes ONLY the exact test rows:
+  // request id=1 («تجربة مراجعة»), its offer(s), their questions, booking id=1
+  // + its ratings, and support threads id=1,2. Refuses unless request 1 matches.
+  app.post("/api/sabbak/admin/cleanup-instinct-test", sabbakAdmin, (req, res) => {
+    const rq = db.prepare("SELECT * FROM sabbak_requests WHERE id=1").get();
+    if (!rq || rq.customer_name !== "تجربة مراجعة")
+      return res.status(400).json({ ok: false, error: "request 1 is not the test row — refusing" });
+    const del = {};
+    del.questions = db.prepare("DELETE FROM sabbak_questions WHERE offer_id IN (SELECT id FROM sabbak_offers WHERE request_id=1 AND plumber_id=2)").run().changes;
+    del.offers = db.prepare("DELETE FROM sabbak_offers WHERE request_id=1 AND plumber_id=2").run().changes;
+    del.ratings = db.prepare("DELETE FROM sabbak_ratings WHERE booking_id IN (SELECT id FROM sabbak_bookings WHERE id=1 AND customer_name='تجربة مراجعة')").run().changes;
+    del.bookings = db.prepare("DELETE FROM sabbak_bookings WHERE id=1 AND customer_name='تجربة مراجعة' AND plumber_id=2").run().changes;
+    del.requests = db.prepare("DELETE FROM sabbak_requests WHERE id=1 AND customer_name='تجربة مراجعة'").run().changes;
+    del.support = db.prepare("DELETE FROM sabbak_support WHERE id IN (1,2)").run().changes;
+    res.json({ ok: true, deleted: del });
+  });
   app.post("/api/sabbak/admin/lock", sabbakAdmin, (req, res) => {
     const h = req.headers.authorization || "";
     const token = h.startsWith("Bearer ") ? h.slice(7) : null;
