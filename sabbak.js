@@ -501,10 +501,92 @@ function initSabbak(app, db, deps) {
       }
       db.prepare("INSERT INTO sabbak_notifications (audience,plumber_id,type,title,body,ref_kind,ref_id) VALUES (?,?,?,?,?,?,?)")
         .run(audience, plumberId, ev.type, ev.title, ev.body, ev.ref_kind || null, ev.ref_id || null);
+      // Telegram push copy for the ADMIN bell only — fire-and-forget, and
+      // never from ev.body (it carries customer names, applicant phones
+      // and raw customer questions). See telegramAdminText below.
+      if (audience === "admin") void sendTelegramAdmin(telegramAdminText(ev));
     } catch (e) { console.error("[sabbak] notify failed:", e.message); }
   }
   function notifyAdmin(ev) { notify("admin", ev); }
   function notifyPlumber(plumberId, ev) { notify("plumber", { ...ev, plumber_id: plumberId }); }
+
+  // ---------------------------------------------------------- Telegram push to the admin (Rony 2026-12-09 17:26 «تمام ابنيه»)
+  // The in-app admin bell stays the source of truth; Telegram is a
+  // fire-and-forget push copy for the admin only, so Rony hears about a
+  // new request even when he is not inside the app. Env-only secrets:
+  //   SABBAK_TELEGRAM_BOT_TOKEN — a dedicated «سباكك تنبيهات» bot made in
+  //   @BotFather (NOT the Quran bot, NOT the game bot);
+  //   SABBAK_TELEGRAM_ADMIN_CHAT_ID — Rony's Telegram chat id.
+  // SABBAK_TELEGRAM_API_BASE overrides the API host for tests only
+  // (default https://api.telegram.org). The token is NEVER logged.
+  // Env missing → no-op (one log line per process). Telegram down/slow →
+  // 5s timeout, failure logged, and the request path never breaks.
+  let tgMissingLogged = false;
+  async function sendTelegramAdmin(text) {
+    try {
+      const token = process.env.SABBAK_TELEGRAM_BOT_TOKEN || "";
+      const chatId = process.env.SABBAK_TELEGRAM_ADMIN_CHAT_ID || "";
+      if (!token || !chatId) {
+        if (!tgMissingLogged) {
+          tgMissingLogged = true;
+          console.log("[sabbak] telegram push not configured (SABBAK_TELEGRAM_BOT_TOKEN / SABBAK_TELEGRAM_ADMIN_CHAT_ID missing) — in-app notifications only");
+        }
+        return false;
+      }
+      const base = (process.env.SABBAK_TELEGRAM_API_BASE || "https://api.telegram.org").replace(/\/+$/, "");
+      const r = await fetch(`${base}/bot${token}/sendMessage`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chat_id: chatId, text }),
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!r.ok) { console.error("[sabbak] telegram push failed: HTTP", r.status); return false; }
+      return true;
+    } catch (e) { console.error("[sabbak] telegram push failed:", e.message); return false; }
+  }
+  // Safe Telegram line for an admin event: derived from the DB row, never
+  // from ev.body. Minimal by design: event + job type + area (+ plumber
+  // name where it is the point). NO customer names, NO phones, NO raw
+  // customer questions — those stay inside the app only.
+  function telegramAdminText(ev) {
+    const tail = "افتح لوحة الأدمن للتفاصيل";
+    const jt = (t) => JOB_TYPES[t] || t || "";
+    try {
+      if (ev.ref_kind === "request" && ev.ref_id) {
+        const rq = db.prepare("SELECT job_type,area,direct_plumber_id FROM sabbak_requests WHERE id=?").get(ev.ref_id);
+        if (rq) {
+          if (ev.type === "offer") {
+            const of = db.prepare("SELECT o.plumber_id, p.name FROM sabbak_offers o JOIN sabbak_plumbers p ON p.id=o.plumber_id WHERE o.request_id=? ORDER BY o.id DESC LIMIT 1").get(ev.ref_id);
+            return `🔔 عرض جديد — ${of ? of.name : "سباك"} — ${jt(rq.job_type)} — ${rq.area}\n${tail}`;
+          }
+          if (rq.direct_plumber_id) {
+            const dp = db.prepare("SELECT name FROM sabbak_plumbers WHERE id=?").get(rq.direct_plumber_id);
+            return `🔔 طلب مباشر — ${dp ? dp.name : "سباك"} — ${jt(rq.job_type)} — ${rq.area}\n${tail}`;
+          }
+          return `🔔 طلب سباك جديد — ${jt(rq.job_type)} — ${rq.area}\n${tail}`;
+        }
+      }
+      if (ev.ref_kind === "booking" && ev.ref_id) {
+        const bk = db.prepare("SELECT b.job_type, b.area, p.name FROM sabbak_bookings b JOIN sabbak_plumbers p ON p.id=b.plumber_id WHERE b.id=?").get(ev.ref_id);
+        if (bk) {
+          if (ev.type === "job_done")
+            return `🔔 شغل خلص — ${bk.name} — ${jt(bk.job_type)} — حجز #${ev.ref_id}${bk.job_type === "tasiss" ? " — شهادة ضمان طلعت" : ""}\n${tail}`;
+          return `🔔 عميل اختار عرض — ${bk.name} — ${jt(bk.job_type)} — حجز #${ev.ref_id}\n${tail}`;
+        }
+      }
+      if (ev.type === "application" && ev.ref_id) {
+        const ap = db.prepare("SELECT name,area FROM sabbak_applications WHERE id=?").get(ev.ref_id);
+        if (ap) return `🔔 طلب انضمام سباك جديد — ${ap.name} — ${ap.area}\n${tail}`;
+      }
+      if (ev.type === "work_photo" && ev.ref_id) {
+        const wp = db.prepare("SELECT w.plumber_id, w.booking_id, p.name FROM sabbak_work_photos w JOIN sabbak_plumbers p ON p.id=w.plumber_id WHERE w.id=?").get(ev.ref_id);
+        if (wp) return `🔔 صورة شغل جديدة — ${wp.name}${wp.booking_id ? ` — حجز #${wp.booking_id}` : ""}\n${tail}`;
+      }
+      if (ev.type === "leak") return `🔔 طلب كشف تسريب — ${LEAK_AREA}\n${tail}`;
+      if (ev.type === "support") return `🔔 سؤال محتاج رد من العميل\n${tail}`;
+    } catch (e) { console.error("[sabbak] telegram text failed:", e.message); }
+    return `🔔 ${ev.title || "تنبيه جديد من سباكك"}\n${tail}`;
+  }
   function notifRow(n) {
     return {
       id: n.id, audience: n.audience, plumber_id: n.plumber_id, type: n.type,
@@ -1253,6 +1335,17 @@ function initSabbak(app, db, deps) {
   app.post("/api/sabbak/admin/notifications/read-all", sabbakAdmin, (req, res) => {
     db.prepare("UPDATE sabbak_notifications SET is_read=1 WHERE audience='admin' AND is_read=0").run();
     res.json({ ok: true });
+  });
+
+  // Telegram push test (Rony 2026-12-09 17:26 «تمام ابنيه»): sends one
+  // ping to the admin so the BotFather-token + chat-id wiring can be
+  // verified WITHOUT creating a fake job in the live DB. Admin-only.
+  // configured=false when the env vars are missing (live until Rony adds
+  // them in Railway); sent=false when Telegram itself refuses the send.
+  app.post("/api/sabbak/admin/test-telegram", sabbakAdmin, async (req, res) => {
+    const configured = !!(process.env.SABBAK_TELEGRAM_BOT_TOKEN && process.env.SABBAK_TELEGRAM_ADMIN_CHAT_ID);
+    const sent = await sendTelegramAdmin("تم ربط تنبيهات سباكك ✅");
+    res.json({ ok: true, configured, sent });
   });
 
   // Admin account management: read-only list + disable/enable + delete.

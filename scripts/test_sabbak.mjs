@@ -3,6 +3,11 @@
 //      BASE_URL=http://localhost:3100 ADMIN_PW=<pw> node scripts/test_sabbak.mjs
 // ADMIN_PW is required (env only — never in source): the demo lock, priced
 // offers, certificates and the rating-confirm step all need the admin token.
+// Telegram push (section Z) needs the scratch server booted with:
+//   SABBAK_TELEGRAM_API_BASE=http://localhost:3199 SABBAK_TELEGRAM_BOT_TOKEN=testtok SABBAK_TELEGRAM_ADMIN_CHAT_ID=1659677015
+// (the test file itself runs the mock Telegram endpoint on :3199). For the
+// env-unset no-op checks, boot a SECOND scratch server WITHOUT those
+// vars and pass BASE_URL2=http://localhost:<port2> to the test run.
 // Migration proof (2026-12-09): to exercise the startup migration against
 // OLD data, pre-seed the scratch DB from the OLD seed first —
 //   node /tmp/preseed-old-sabbak.mjs /tmp/sabbak-test5/jadtherm.db
@@ -13,11 +18,13 @@
 // the migration is idempotent (its WHERE clauses match 0 rows twice).
 import fs from "node:fs";
 import crypto from "node:crypto";
+import http from "node:http";
 // Checks the NEW honest behavior (2026-12-09): تأسيس estimates null, offers
 // require a price, demo endpoints admin-gated, SBK certificates on تأسيس-done
 // only, rating needs the plumber confirm flag, public portfolio titles carry
 // no customer names, support number is the public 01010868406 tel link.
 const BASE = process.env.BASE_URL || "http://localhost:3100";
+const BASE2 = process.env.BASE_URL2 || "";
 const ADMIN_PW = process.env.ADMIN_PW || "";
 if (!ADMIN_PW) { console.error("ADMIN_PW env required"); process.exit(2); }
 const RONY = "01063563812";
@@ -38,6 +45,38 @@ async function req(method, path, token, body) {
   try { j = JSON.parse(text); } catch { j = { _raw: text }; }
   return { status: r.status, raw: text, ...j };
 }
+async function req2(method, path, token, body) {
+  const r = await fetch(BASE2 + path, {
+    method,
+    headers: { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const text = await r.text();
+  let j = {};
+  try { j = JSON.parse(text); } catch { j = { _raw: text }; }
+  return { status: r.status, raw: text, ...j };
+}
+
+// ---- TG mock (Telegram push, Rony 2026-12-09 17:26): a local stand-in
+// for api.telegram.org. The scratch server must be booted with:
+//   SABBAK_TELEGRAM_API_BASE=http://localhost:3199 SABBAK_TELEGRAM_BOT_TOKEN=testtok SABBAK_TELEGRAM_ADMIN_CHAT_ID=1659677015
+// The mock records every sendMessage POST (path + parsed body) so the
+// tests prove a push fired — and prove what it did NOT contain. A second
+// scratch server booted WITHOUT those vars (BASE_URL2) proves the no-op.
+const TG_PORT = 3199;
+const tgHits = [];
+const tgMock = http.createServer((rq, rs) => {
+  let b = "";
+  rq.on("data", (c) => { b += c; });
+  rq.on("end", () => {
+    let j = {};
+    try { j = JSON.parse(b); } catch { /* ignore */ }
+    tgHits.push({ path: rq.url, body: j });
+    rs.writeHead(200, { "Content-Type": "application/json" });
+    rs.end(JSON.stringify({ ok: true, result: { message_id: tgHits.length } }));
+  });
+});
+await new Promise((res) => tgMock.listen(TG_PORT, res));
 const hasJad = (s) => String(s).includes("جاد");
 const hasRony = (s) => String(s).includes(RONY);
 const hasWa = (s) => String(s).includes("wa.me");
@@ -945,6 +984,73 @@ check("client: vFilters + filterOrder + ?view=filters boot + install/maintenance
   jsFText.includes("vFilters") && jsFText.includes("filterOrder") && jsFText.includes('view === "filters"')
     && jsFText.includes("تركيب فلتر جديد") && jsFText.includes("صيانة فلتر") && !jsFText.includes("جاد"),
   `has vFilters=${jsFText.includes("vFilters")} filterOrder=${jsFText.includes("filterOrder")}`);
+
+// ---- Z. Telegram push (Rony 2026-12-09 17:26 «تمام ابنيه») ----
+// The mock (top of file) is the Telegram endpoint for this scratch
+// server; every push below must land there with the dummy token/chat id.
+const TG_CHAT = "1659677015";
+const tgNoAuth = await req("POST", "/api/sabbak/admin/test-telegram", null, {});
+check("test-telegram without admin token → 401", tgNoAuth.status === 401, `status=${tgNoAuth.status}`);
+const hitsBefore = tgHits.length;
+// NOTE: adminTok died in section R (password reset invalidates old
+// sessions) — admin calls here use newAdminTok, like the rest of the file.
+const tgPing = await req("POST", "/api/sabbak/admin/test-telegram", newAdminTok, {});
+check("test-telegram → 200 configured:true sent:true", tgPing.status === 200 && tgPing.configured === true && tgPing.sent === true,
+  `status=${tgPing.status} configured=${tgPing.configured} sent=${tgPing.sent}`);
+check("mock got exactly 1 ping: right path/chat/text, no token leak in body",
+  tgHits.length === hitsBefore + 1
+    && tgHits[tgHits.length - 1].path === "/bottesttok/sendMessage"
+    && String(tgHits[tgHits.length - 1].body.chat_id) === TG_CHAT
+    && tgHits[tgHits.length - 1].body.text === "تم ربط تنبيهات سباكك ✅"
+    && !JSON.stringify(tgHits[tgHits.length - 1].body).includes("testtok"),
+  `hits=${JSON.stringify(tgHits.slice(hitsBefore))}`);
+// A new open request fires a push — event + job type + area, NO customer name.
+const tgCust = "عميل تيليجرام مميز";
+const h1 = tgHits.length;
+const rqTg = await req("POST", "/api/sabbak/requests", null, { customer_name: tgCust, job_type: "tasiss", area: "المحلة الكبرى", description: "اختبار تنبيه" });
+await new Promise((r) => setTimeout(r, 400)); // fire-and-forget: give the push a beat to land
+check("new request → 1 push «طلب سباك جديد — تأسيس» and NO customer name",
+  rqTg.status === 200 && tgHits.length === h1 + 1
+    && tgHits[h1].body.text.includes("طلب سباك جديد") && tgHits[h1].body.text.includes("تأسيس")
+    && tgHits[h1].body.text.includes("المحلة الكبرى") && !tgHits[h1].body.text.includes(tgCust),
+  `hits=${JSON.stringify(tgHits.slice(h1))}`);
+// A direct request fires a push naming the plumber, still no customer name.
+const h2 = tgHits.length;
+const rqTgD = await req("POST", "/api/sabbak/requests", null, { customer_name: tgCust, job_type: "syana", area: "المحلة الكبرى", direct_plumber_id: 2 });
+await new Promise((r) => setTimeout(r, 400));
+check("direct request → push «طلب مباشر — رضا رمضان» and NO customer name",
+  rqTgD.status === 200 && tgHits.length === h2 + 1
+    && tgHits[h2].body.text.includes("طلب مباشر") && tgHits[h2].body.text.includes("رضا رمضان")
+    && !tgHits[h2].body.text.includes(tgCust),
+  `hits=${JSON.stringify(tgHits.slice(h2))}`);
+// A join application fires a push with the applicant name, NEVER his phone.
+const h3 = tgHits.length;
+const apTg = await req("POST", "/api/sabbak/apply", null, { name: "سباك تيليجرام", phone: "01099988877", area: "المحلة الكبرى", specialties: "تأسيس" });
+await new Promise((r) => setTimeout(r, 400));
+check("join application → push «طلب انضمام» with name, NO phone",
+  apTg.status === 200 && tgHits.length === h3 + 1
+    && tgHits[h3].body.text.includes("طلب انضمام") && tgHits[h3].body.text.includes("سباك تيليجرام")
+    && !tgHits[h3].body.text.includes("01099988877"),
+  `hits=${JSON.stringify(tgHits.slice(h3))}`);
+// Env unset → no-op: a second scratch server booted WITHOUT the TG env
+// (BASE_URL2) creates a request and sends NOTHING; its test-telegram
+// reports configured:false sent:false and still sends nothing.
+if (BASE2) {
+  const h4 = tgHits.length;
+  const rqB = await req2("POST", "/api/sabbak/requests", null, { customer_name: "عميل بلا تنبيه", job_type: "syana", area: "المحلة الكبرى" });
+  await new Promise((r) => setTimeout(r, 500));
+  check("env-unset server: request creates, zero telegram hits",
+    rqB.status === 200 && tgHits.length === h4, `status=${rqB.status} newHits=${tgHits.length - h4}`);
+  const unB = await req2("POST", "/api/sabbak/admin/unlock", null, { password: ADMIN_PW });
+  const tgB = await req2("POST", "/api/sabbak/admin/test-telegram", unB.token || "", {});
+  check("env-unset server: test-telegram → configured:false sent:false",
+    tgB.status === 200 && tgB.configured === false && tgB.sent === false,
+    `status=${tgB.status} configured=${tgB.configured} sent=${tgB.sent}`);
+  check("env-unset server: still zero telegram hits after test-telegram",
+    tgHits.length === h4, `newHits=${tgHits.length - h4}`);
+} else {
+  console.log("  (skip env-unset no-op checks: BASE_URL2 not set)");
+}
 
 console.log(`\nRESULT: ${passed} passed, ${failed} failed`);
 if (fails.length) console.log("FAILED:", fails.join(" | "));
