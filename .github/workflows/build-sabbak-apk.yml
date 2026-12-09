@@ -1,0 +1,68 @@
+# بناء APK سباكك ونشره كـ Release عند دفع تاج sabbak-apk-v*
+# الرابط الدائم للملف بعد نجاح البناء:
+# https://github.com/midotaha1987-pixel/jad--therm-/releases/download/sabbak-apk-v1.0.0/app-debug.apk
+# (نسخة debug للتوزيع الداخلي — واتساب/درايف — بدون المرور بمتجر.
+# التطبيق نفسه بيفتح نسخة اللايف من الرابط المحايد، فالمحتوى دايماً آخر تحديث.)
+# لا يوجد أي ذكر لتطبيق جاد في هذا الغلاف: الـ appId معزول والـ start URL محايد.
+name: Build Sabbak APK Release
+
+permissions:
+  contents: write
+
+on:
+  push:
+    tags: ["sabbak-apk-v*"]
+
+jobs:
+  build-release-apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sabbak-mobile
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: sabbak-mobile/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Sync web assets
+        run: |
+          cp ../public/sabbak-icon-192.png ../public/sabbak-icon-512.png www/
+          npx cap sync android
+
+      # Capacitor 7.6's android library sets source/targetCompatibility to
+      # Java 21 — JDK 17 fails its compile with "invalid source release: 21".
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Use runner's preinstalled Android SDK
+        run: |
+          echo "ANDROID_HOME=${ANDROID_HOME:-/usr/local/lib/android/sdk}" >> "$GITHUB_ENV"
+          ls "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools"
+          ls "${ANDROID_HOME:-/usr/local/lib/android/sdk}/platforms"
+
+      - name: Build APK (debug)
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --stacktrace
+
+      - name: Create GitHub Release with APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            --title "سباكك APK ${GITHUB_REF_NAME}" \
+            --notes "ملف تثبيت برنامج سباكك — آخر تحديث (نسخة debug للتوزيع الداخلي). التطبيق بيفتح نسخة اللايف، فالمحتوى دايماً آخر تحديث بدون إعادة تثبيت." \
+            android/app/build/outputs/apk/debug/app-debug.apk

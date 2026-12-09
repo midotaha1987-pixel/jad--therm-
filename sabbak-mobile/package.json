@@ -1,0 +1,1 @@
+{"author":"","dependencies":{"@capacitor/android":"^7.6.10","@capacitor/cli":"^7.6.10","@capacitor/core":"^7.6.10"},"description":"تطبيق سباكك — سباك معتمد في المحلة الكبرى (غلاف Capacitor يفتح نسخة اللايف)","keywords":[],"license":"ISC","main":"index.js","name":"sabbak-mobile","scripts":{"test":"echo \"Error: no test specified\" && exit 1"},"version":"1.0.0"}

@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">سباكك</string>
+    <string name="title_activity_main">سباكك</string>
+    <string name="package_name">com.sabbak.app</string>
+    <string name="custom_url_scheme">com.sabbak.app</string>
+</resources>
