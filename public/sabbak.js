@@ -371,7 +371,7 @@ async function vProfile(id) {
       <div class="portfolio-grid">${g.photos.map((u) => `<img src="${esc(u)}" alt="" loading="lazy" onclick="openLb('${esc(u)}')">`).join("")}</div>
     `).join("") : `<p class="muted">صور الشغل لسه مجتش — بتتضاف بعد ما تتبعت وتتوافق عليها.</p>`}
     <h3>تقييمات موثقة</h3>
-    ${j.ratings.length ? j.ratings.map((r) => `<div class="qa">{"★".repeat(r.stars)}${"☆".repeat(5 - r.stars)} — ${esc(r.comment || "")}</div>`).join("") : `<p class="muted">لسه مفيش تقييمات موثقة.</p>`}
+    ${j.ratings.length ? j.ratings.map((r) => `<div class="qa">{"★".repeat(r.stars)}${"☆".repeat(5 - r.stars)} — ${esc(r.comment || "")}</div>`).join("") : `<div class="qa">☆☆☆☆☆</div>`}
   </div>
   <div class="card">
     <h2>احجز معاد مع ${esc(p.name)}</h2>
