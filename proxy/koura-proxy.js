@@ -586,6 +586,44 @@ function corsHeaders(res) {
   for (const [k, v] of Object.entries(CORS)) res.setHeader(k, v);
 }
 
+// --- Upstream retry ---------------------------------------------------------
+// Railway's egress to the panels intermittently drops connections (verified
+// live 2026-12-10: the same /live/ request returned 200, then several 502
+// "upstream fetch failed" in a row while the panel itself stayed healthy).
+// Retry network throws and upstream 502/503/504, up to 3 attempts total
+// with ~400ms between attempts. Other statuses are real answers and are
+// returned as-is (no retry on 4xx). A retryable response body is drained
+// before retrying so the connection is released. The caller keeps its
+// connection slot for the whole retry loop, so retries never double-hold
+// or leak a slot, and bytes are counted only once, on the response that
+// is actually served. URLs are never logged here (they carry credentials).
+const UPSTREAM_RETRY_ATTEMPTS = 3;
+const UPSTREAM_RETRY_DELAY_MS = 400;
+const UPSTREAM_RETRY_STATUSES = new Set([502, 503, 504]);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function fetchUpstreamWithRetry(url, options) {
+  let lastErr = null;
+  for (let attempt = 1; attempt <= UPSTREAM_RETRY_ATTEMPTS; attempt++) {
+    let res;
+    try {
+      res = await fetch(url, options);
+    } catch (e) {
+      lastErr = e;
+      if (attempt < UPSTREAM_RETRY_ATTEMPTS) await sleep(UPSTREAM_RETRY_DELAY_MS);
+      continue;
+    }
+    if (res.ok || !UPSTREAM_RETRY_STATUSES.has(res.status)) return res;
+    lastErr = new Error("upstream http " + res.status);
+    if (attempt < UPSTREAM_RETRY_ATTEMPTS) {
+      try { await res.text(); } catch { /* ignore drain errors */ }
+      await sleep(UPSTREAM_RETRY_DELAY_MS);
+      continue;
+    }
+    return res;
+  }
+  throw lastErr;
+}
+
 // --- Routes -----------------------------------------------------------------
 const router = express.Router();
 
@@ -630,7 +668,7 @@ router.get("/live/:id.m3u8", async (req, res) => {
       slots.set(slotKey, now);
       let upstream;
       try {
-        upstream = await fetch(
+        upstream = await fetchUpstreamWithRetry(
           `http://${acct.host}/live/${acct.user}/${acct.pass}/${upstreamId}.m3u8`,
           { redirect: "follow", headers: { "User-Agent": UA } }
         );
@@ -694,7 +732,7 @@ router.get("/seg/:b64", async (req, res) => {
     if (!segmentTargetAllowed(target, accounts.map((a) => a.host))) return plain(res, 403, "forbidden");
     let upstream;
     try {
-      upstream = await fetch(target, { headers: { "User-Agent": UA } });
+      upstream = await fetchUpstreamWithRetry(target, { redirect: "follow", headers: { "User-Agent": UA } });
     } catch {
       return plain(res, 502, "segment fetch failed");
     }
