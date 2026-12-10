@@ -13,16 +13,22 @@
  *
  * Credentials ONLY from env vars XTREAM_HOST / XTREAM_USER / XTREAM_PASS
  * (account 1) and XTREAM2_HOST / XTREAM2_USER / XTREAM2_PASS (account 2,
+ * optional) and XTREAM3_HOST / XTREAM3_USER / XTREAM3_PASS (account 3,
  * optional — set as Railway Variables, never in this file, never in any
- * response, never in logs).
+ * response, never in logs). Account 3's stream ids are unknown in
+ * advance, so they are discovered at runtime from the panel's live list
+ * (player_api.php?action=get_live_streams) and matched to the page's
+ * channels by name (ACCT3_LABELS); if discovery fails, account 3 is
+ * simply skipped and accounts 1/2 behave exactly as before.
  *
  * Multi-account rotation (Rony 2026-12-04 «وزع المشاهدين»): both live
  * accounts allow 1 simultaneous stream each, so the proxy keeps a pool of
  * accounts and gives each viewer a free one. Account 1 (rochdi) is the
- * primary; account 2 (otvipserv) is the failover. A playlist request
- * picks the first account that (a) has a mapping for the requested id and
- * (b) has a free connection slot; on fetch failure it tries the next
- * account. All busy -> 403 "full"; all failed -> 502. Connection slots
+ * primary; account 2 (otvipserv) is the failover; account 3 (new shared
+ * panel, added 2026-12-10) joins the pool once its ids are discovered.
+ * A playlist request picks the first account that (a) has a mapping for
+ * the requested id and (b) has a free connection slot; on fetch failure
+ * it tries the next account. All busy -> 403 "full"; all failed -> 502. Connection slots
  * are tracked per account (viewer + channel) and free 60s after the last
  * playlist request, like the viewer window. /seg/ stays account-agnostic:
  * the absolute upstream URL already carries the right account; the SSRF
@@ -196,6 +202,230 @@ const ACCT2_IDS = new Map(Object.entries({
   // Al Sharjah Sport (HD, no SD exists)
   "1440480": "484357", "647194": "484357", "1446988": "484357",
 }));
+
+// Account 3 (new shared panel) — its stream ids are unknown in advance,
+// so they are discovered at runtime from the panel's live list and matched
+// to the page's channels by name. ACCT3_LABELS maps every allowlisted
+// rochdi stream id to the channel's match key (generated 2026-12-10 from
+// ~/workspace/koura-proxy/channels_multi.json + the ACCT2_IDS groupings;
+// XTRA 4-9 S2 are rochdi-only and keyed by pattern). Discovery normalizes
+// panel names the same way (tolerant of "HD"/"FHD"/"4K"/"SD" suffixes,
+// "HD1"/"1HD" spellings, singular/plural, and common Arabic names) and,
+// when several panel streams match one channel, prefers an SD variant,
+// else HD (same SD-first rule account 2 was built with).
+const ACCT3_LABELS = {
+  "1280": "dubai sports 1",
+  "2154": "on sports",
+  "421502": "on sports",
+  "647194": "al sharjah sport",
+  "653704": "ad sports premium 1",
+  "653705": "ad sports premium 2",
+  "711512": "alkass 1",
+  "711515": "alkass 2",
+  "711517": "alkass 4",
+  "711525": "alkass 5",
+  "711526": "alkass 6",
+  "713343": "alkass 3",
+  "897751": "bein sports 1",
+  "897752": "bein sports 2",
+  "897753": "bein sports 3",
+  "897754": "bein sports 4",
+  "897755": "bein sports 5",
+  "897756": "bein sports 6",
+  "897757": "bein sports 7",
+  "897758": "bein sports 8",
+  "897759": "bein sports 9",
+  "897760": "bein xtra 1",
+  "897761": "bein xtra 2",
+  "897762": "bein xtra 3",
+  "968452": "bein sports 1",
+  "968453": "bein sports 2",
+  "968454": "bein sports 3",
+  "968455": "bein sports 4",
+  "968456": "bein sports 5",
+  "968457": "bein sports 6",
+  "968458": "bein sports 7",
+  "968459": "bein sports 8",
+  "968460": "bein sports 9",
+  "968464": "bein xtra 1",
+  "968465": "bein xtra 2",
+  "968466": "bein xtra 3",
+  "1002129": "ad sports premium 1",
+  "1002130": "ad sports premium 2",
+  "1440468": "ad sports 1",
+  "1440469": "ad sports 2",
+  "1440478": "dubai sports 2",
+  "1440480": "al sharjah sport",
+  "1446988": "al sharjah sport",
+  "1447187": "ad sports 1",
+  "1447188": "ad sports 2",
+  "1447326": "ad sports premium 1",
+  "1447328": "ad sports premium 2",
+  "1458065": "ad sports 2",
+  "1458066": "ad sports 1",
+  "1461007": "bein sports 1",
+  "1461008": "bein sports 2",
+  "1461009": "bein sports 3",
+  "1462095": "bein sports 4",
+  "1462096": "bein sports 5",
+  "1462097": "bein sports 6",
+  "1462181": "alkass 7",
+  "1462182": "alkass 8",
+  "1478741": "bein sports 1",
+  "1478742": "bein sports 2",
+  "1478743": "bein sports 3",
+  "1478744": "bein sports 4",
+  "1478745": "bein sports 5",
+  "1478746": "bein sports 6",
+  "1478747": "bein sports 7",
+  "1478748": "bein sports 8",
+  "1478749": "bein sports 9",
+  "1478753": "bein sports 1",
+  "1478755": "bein sports 2",
+  "1478757": "bein sports 3",
+  "1478759": "bein sports 4",
+  "1478761": "bein sports 5",
+  "1478763": "bein sports 6",
+  "1478765": "bein sports 7",
+  "1478767": "bein sports 8",
+  "1478769": "bein sports 9",
+  "1478775": "bein xtra 1",
+  "1478776": "bein xtra 1",
+  "1478777": "bein xtra 2",
+  "1478778": "bein xtra 3",
+  "1478779": "bein xtra 3",
+  "1478780": "bein xtra 2",
+  "1591555": "bein xtra 1",
+  "1591556": "bein xtra 2",
+  "1591557": "bein xtra 3",
+  "1591580": "bein sports 7",
+  "1591581": "bein sports 8",
+  "1591582": "bein sports 9",
+  "1805020": "bein xtra 4",
+  "1805023": "bein xtra 5",
+  "1805026": "bein xtra 6",
+  "1805029": "bein xtra 7",
+  "1805032": "bein xtra 8",
+  "1805035": "bein xtra 9",
+  "1829632": "on sports max",
+  "1829633": "on sports max",
+  "1829634": "on sports plus",
+};
+const ACCT3_EMPTY_IDS = new Map(); // shared, never mutated: "no mapping yet"
+const ACCT3_DISCOVERY_TTL_MS = 60 * 60 * 1000; // re-discover hourly
+const ACCT3_RETRY_MS = 60 * 1000; // wait 60s after a failed discovery
+
+// Normalize a channel name (panel name or label key) to a match key:
+// lowercase, Arabic aliases -> latin, "sport" -> "sports", "al kass" ->
+// "alkass", "extra" -> "xtra", quality words ("HD"/"FHD"/"4K"/"SD"/"1080p"
+// ...) and filler words dropped, "HD1"/"1HD" folded to the number.
+function normChannelName(name) {
+  let s = String(name || "").toLowerCase();
+  s = s.replace(/بي\s*إن/g, "bein").replace(/بين/g, "bein");
+  s = s.replace(/أون|اون/g, "on");
+  s = s.replace(/أبو\s*ظبي/g, "ad");
+  s = s.replace(/الكأس|الكاس/g, "alkass");
+  s = s.replace(/دبي/g, "dubai");
+  s = s.replace(/الشارقة|الشارقه/g, "al sharjah");
+  s = s.replace(/سبورت/g, "sports");
+  s = s.replace(/الرياضية|الرياضيه|الرياضة|الرياضه/g, "sports");
+  s = s.replace(/be\s*in/g, "bein");
+  s = s.replace(/al\s*kass/g, "alkass");
+  s = s.replace(/\bextra\b/g, "xtra");
+  s = s.replace(/\bsport\b/g, "sports");
+  s = s.replace(/[^a-z0-9]+/g, " ").trim();
+  const drop = new Set(["hd", "fhd", "uhd", "4k", "sd", "hevc", "h265", "265", "1080p", "720p", "1080", "720", "tv", "channel", "live"]);
+  const toks = [];
+  for (const t of s.split(" ")) {
+    if (!t) continue;
+    const m1 = t.match(/^(?:f?hd|uhd|4k)(\d+)$/);
+    if (m1) { toks.push(m1[1]); continue; }
+    const m2 = t.match(/^(\d+)(?:hd|fhd)$/);
+    if (m2) { toks.push(m2[1]); continue; }
+    if (drop.has(t)) continue;
+    toks.push(t);
+  }
+  return toks.join(" ");
+}
+// Rank a panel stream variant: SD / unmarked first (0), HD (1), 4K (2).
+function variantScore(rawName) {
+  const toks = String(rawName || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").split(" ").filter(Boolean);
+  let score = 0;
+  for (const t of toks) {
+    if (t === "4k" || t === "uhd" || /^(4k|uhd)\d+$/.test(t)) score = Math.max(score, 2);
+    else if (t === "hd" || t === "fhd" || t === "1080p" || t === "1080" || /^(f?hd)\d+$/.test(t) || /^\d+(hd|fhd)$/.test(t)) score = Math.max(score, 1);
+  }
+  return score;
+}
+
+// --- Account 3 discovery cache (module-level; env never changes at runtime)
+const acct3Cache = { ids: null, expiresAt: 0, nextRetryAt: 0, promise: null };
+// Resolve account 3's stream ids from the panel's live list. On success
+// fills acct.ids with rochdi-id -> account-3-id and caches it for an hour.
+// On any failure leaves acct.ids empty (account 3 skipped) and retries at
+// most once a minute. Never logs the URL, host, or credentials.
+async function ensureAcct3Ids(acct) {
+  const now = Date.now();
+  if (acct3Cache.ids && now < acct3Cache.expiresAt) {
+    acct.ids = acct3Cache.ids;
+    return true;
+  }
+  if (now < acct3Cache.nextRetryAt) {
+    acct.ids = acct3Cache.ids || ACCT3_EMPTY_IDS;
+    return false;
+  }
+  if (acct3Cache.promise) {
+    await acct3Cache.promise;
+    acct.ids = acct3Cache.ids || ACCT3_EMPTY_IDS;
+    return !!acct3Cache.ids;
+  }
+  acct3Cache.promise = (async () => {
+    try {
+      const url =
+        `http://${acct.host}/player_api.php?action=get_live_streams` +
+        `&username=${encodeURIComponent(acct.user)}&password=${encodeURIComponent(acct.pass)}`;
+      const r = await fetch(url, {
+        headers: { "User-Agent": UA },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!r.ok) throw new Error("discovery http " + r.status);
+      const list = await r.json();
+      if (!Array.isArray(list)) throw new Error("discovery bad payload");
+      const wanted = new Set(Object.values(ACCT3_LABELS).map((k) => normChannelName(k)));
+      const best = new Map(); // normalized key -> { id, score }
+      for (const s of list) {
+        if (!s || s.stream_type !== "live") continue;
+        const key = normChannelName(s.name);
+        if (!wanted.has(key)) continue;
+        const id = Number(s.stream_id);
+        if (!Number.isFinite(id)) continue;
+        const score = variantScore(s.name);
+        const cur = best.get(key);
+        if (!cur || score < cur.score || (score === cur.score && id < cur.id)) {
+          best.set(key, { id, score });
+        }
+      }
+      const ids = new Map();
+      for (const [rochdiId, labelKey] of Object.entries(ACCT3_LABELS)) {
+        const hit = best.get(normChannelName(labelKey));
+        if (hit) ids.set(rochdiId, String(hit.id));
+      }
+      acct3Cache.ids = ids;
+      acct3Cache.expiresAt = Date.now() + ACCT3_DISCOVERY_TTL_MS;
+      console.log(`[koura] account 3 discovery ok: ${ids.size} channels mapped`);
+      return true;
+    } catch (e) {
+      console.warn("[koura] account 3 discovery failed — account 3 disabled until retry");
+      acct3Cache.nextRetryAt = Date.now() + ACCT3_RETRY_MS;
+      return false;
+    } finally {
+      acct3Cache.promise = null;
+    }
+  })();
+  const ok = await acct3Cache.promise;
+  acct.ids = acct3Cache.ids || ACCT3_EMPTY_IDS;
+  return ok;
+}
 const DEFAULT_BUDGET_GB = 85; // streams: 85% of the Railway $5 credit (~100 GB)
 const GIB = 1024 ** 3;
 // A live playlist is ~1-2 KB; if less than that remains in the budget the
@@ -314,6 +544,21 @@ function kouraAccounts() {
     // Partial account-2 config: ignore it, but say so (no values logged).
     console.warn("[koura] XTREAM2_* incomplete — account 2 disabled");
   }
+  // Account 3 (new shared panel): ids are discovered at runtime from the
+  // panel's live list (see ensureAcct3Ids); until discovery succeeds its
+  // map is empty, so the rotation loop skips it.
+  const a3 = {
+    host: process.env.XTREAM3_HOST,
+    user: process.env.XTREAM3_USER,
+    pass: process.env.XTREAM3_PASS,
+    ids: acct3Cache.ids || ACCT3_EMPTY_IDS,
+    discover: true,
+  };
+  if (a3.host && a3.user && a3.pass) {
+    accounts.push(a3);
+  } else if (a3.host || a3.user || a3.pass) {
+    console.warn("[koura] XTREAM3_* incomplete — account 3 disabled");
+  }
   return accounts;
 }
 // Connection slots: one Map per account index, key "<channelId>:<viewerId>"
@@ -354,6 +599,11 @@ router.get("/live/:id.m3u8", async (req, res) => {
     const id = req.params.id;
     if (!ALLOWED_IDS.has(id)) return plain(res, 403, "channel not allowed");
     if (budgetExhausted()) return plain(res, 503, "budget exhausted");
+    // Account 3 resolves its stream ids by runtime discovery (ids unknown
+    // in advance); do it before rotation so the loop can consider it. A
+    // failed discovery just leaves its map empty — accounts 1/2 unaffected.
+    const a3 = accounts.find((a) => a.discover);
+    if (a3) await ensureAcct3Ids(a3);
     // Viewer cap (playlist requests only — segments are not capped).
     const now = Date.now();
     const m = activeViewers(id, now);
